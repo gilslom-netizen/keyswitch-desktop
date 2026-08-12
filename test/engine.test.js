@@ -155,16 +155,29 @@ test('computeRunStart: whole run converts when everything is wrong-layout', () =
 // ---------------------------------------------------------------------------
 // AutocorrectEngine end-to-end with a fake native layer
 // ---------------------------------------------------------------------------
-function makeFakeNative({ layout = 'en', caps = false } = {}) {
+// `deferLayout` / `deferCaps` model what Windows really does: both changes are
+// asynchronous, and the APIs that read them back (GetKeyboardLayout,
+// GetKeyState) keep reporting the OLD value until the target app pumps its
+// message queue — which our hook, running at the front of the input pipeline,
+// always beats. With them set, the fake accepts the request but keeps
+// reporting the old state until settleLayout()/settleCaps() is called.
+function makeFakeNative({ layout = 'en', caps = false, deferLayout = false, deferCaps = false } = {}) {
   const calls = { backspaces: 0, typed: '', capsToggles: 0, layoutSet: [] };
   return {
     calls,
     isSupported: true,
     getForegroundWindowId: () => 'win-1',
     getForegroundLayout: () => layout,
-    setForegroundLayout: (lang) => { calls.layoutSet.push(lang); layout = lang; return true; },
+    setForegroundLayout: (lang) => {
+      calls.layoutSet.push(lang);
+      if (!deferLayout) layout = lang;
+      return true;
+    },
     isCapsLockOn: () => caps,
-    toggleCapsLock: () => { calls.capsToggles++; caps = !caps; },
+    toggleCapsLock: () => { calls.capsToggles++; if (!deferCaps) caps = !caps; },
+    // The withheld change finally reaches the OS.
+    settleLayout: () => { layout = calls.layoutSet[calls.layoutSet.length - 1] || layout; },
+    settleCaps: () => { caps = !caps; },
     sendUnicodeText: (t) => { calls.typed += t; },
     sendBackspaces: (n) => { calls.backspaces += n; },
     // Atomic erase+retype (production path); feeds the same counters the
@@ -746,4 +759,164 @@ test('engine: unmodelable key racing the batch drops the run instead of guessing
   assert.strictEqual(engine.buffer, '', 'run dropped');
   assert.strictEqual(engine.lastFix, null, 'nothing safe to revert');
   assert.strictEqual(engine._injectGuard, null);
+});
+
+test('engine: the first key after a correction is modeled in the NEW layout, not the stale one', () => {
+  // The "first letter after a swap comes out in the wrong language" bug.
+  // WM_INPUTLANGCHANGEREQUEST is POSTED, and Windows hands posted messages to
+  // an app ahead of queued input — so the app applies the new layout before it
+  // draws the next keystroke, while GetKeyboardLayout() still reports the old
+  // one to us until that app pumps its queue. Re-reading the OS therefore gave
+  // the stale answer: the buffer recorded 'd' where the screen showed 'ג', the
+  // run desynced from the screen, and every later correction in that run
+  // erased the wrong characters. The engine must trust the switch it just
+  // requested until the OS confirms or the request visibly failed.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en', deferLayout: true });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space);
+  assert.deepStrictEqual(native.calls.layoutSet, ['he'], 'the switch is requested');
+  assert.strictEqual(native.getForegroundLayout(), 'en', 'but the OS still reports the old layout');
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+
+  pressKey(engine, keymapK.D);
+  assert.strictEqual(engine.buffer, 'שלום ג',
+    'the key must be modeled on the Hebrew layout the app is already using');
+
+  // Once the OS agrees, the expectation is retired and the OS is authoritative again.
+  native.settleLayout();
+  pressKey(engine, keymapK.S);
+  assert.strictEqual(engine._pendingLayout, null, 'a confirmed switch stops being modeled');
+  assert.strictEqual(engine.buffer, 'שלום גד');
+});
+
+test('engine: a layout switch the app ignored stops being modeled once it expires', () => {
+  // Some apps never honor WM_INPUTLANGCHANGEREQUEST (Explorer reverts it on
+  // the next activation). The optimistic model must be a short-lived bet, not
+  // a permanent belief, or the buffer would stay wrong for the whole run.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en', deferLayout: true });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space);
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+
+  engine._pendingLayout.until = Date.now() - 1; // the request never took effect
+  pressKey(engine, keymapK.D);
+  assert.strictEqual(engine._pendingLayout, null, 'the stale expectation is dropped');
+  assert.strictEqual(engine.buffer, 'שלום d', 'and the OS becomes authoritative again');
+});
+
+test('engine: keys racing a CapsLock-slip fix are retyped as Hebrew, not CAPITALS', () => {
+  // The CapsLock-off toggle is injected as key events, so GetKeyState() still
+  // reports "on" while the correction's text echoes are coming back — and the
+  // repair path resolved the raced keystrokes under that stale state, mapping
+  // them to CAPITAL LATIN letters. Typing through a CapsLock correction
+  // therefore re-injected the exact gibberish the correction had just removed.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'he', caps: true, deferCaps: true });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // 'AKUO ' → 'שלום ', CapsLock turned off
+  assert.strictEqual(native.calls.capsToggles, 1);
+  assert.deepStrictEqual(native.calls.layoutSet, [], 'layout was already Hebrew');
+  native.calls.typed = '';
+  native.calls.backspaces = 0;
+
+  pressKey(engine, keymapK.D); // raced ahead of the batch
+  assert.strictEqual(native.isCapsLockOn(), true, 'the OS still reports CapsLock on');
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+
+  assert.strictEqual(native.calls.typed, 'שלום ג', 'the raced key is Hebrew, not "D"');
+  assert.strictEqual(engine.buffer, 'שלום ג');
+});
+
+test('engine: a word finished while a correction is landing still gets corrected', () => {
+  // A fast typist keeps going straight through an auto-fix. The keys that race
+  // the correction batch are collected and repaired onto the screen — but the
+  // SPACE among them was consumed as a raced keystroke, not processed as a
+  // word boundary, so the word it closed never reached evaluate() and was
+  // silently never corrected. Typing through one correction quietly disabled
+  // the next one; the evaluation has to be deferred until the repair settles.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // 'akuo ' → 'שלום ', layout now Hebrew
+
+  // Without pausing, they type "this" + space — which lands on the Hebrew
+  // layout as "איןד ". All five keys race the correction batch.
+  for (const k of [keymapK.T, keymapK.H, keymapK.I, keymapK.S, keymapK.Space]) pressKey(engine, k);
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+  assert.strictEqual(engine.buffer, 'שלום איןד ', 'the raced word is repaired onto the screen');
+
+  native.calls.typed = '';
+  native.calls.backspaces = 0;
+  // All five of the batch's backspaces landed on the raced keys, so 'akuo '
+  // survived intact: the repair erases 'akuo שלום ' (10) and retypes
+  // 'שלום איןד ' (10). Consume its echoes to settle the screen.
+  for (let i = 0; i < 10; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 10; i++) pressKey(engine, 0);
+
+  assert.strictEqual(native.calls.typed, 'This ', 'the word typed during the fix is corrected too');
+  assert.strictEqual(native.calls.backspaces, 5, 'only "איןד " is erased — never the prior fix');
+  assert.strictEqual(engine.buffer, 'שלום This ');
+});
+
+test('engine: a HALF-typed word racing a correction is never converted', () => {
+  // The counterpart guard to the test above: deferred evaluation may only fire
+  // when the raced keystrokes left the run on a word boundary. Mid-word, the
+  // last token is still being written and converting it would mangle it.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space);
+  for (const k of [keymapK.T, keymapK.H, keymapK.I, keymapK.S]) pressKey(engine, k); // no space
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+
+  native.calls.typed = '';
+  // Repair: erase 'akuo' + 'שלום ' (9), retype 'שלום ' + 'איןד' (9).
+  for (let i = 0; i < 9; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 9; i++) pressKey(engine, 0);
+  assert.strictEqual(engine._injectGuard, null, 'the repair settled cleanly');
+  assert.strictEqual(native.calls.typed, '', 'an unfinished word must not be converted');
+  assert.strictEqual(engine.buffer, 'שלום איןד');
+});
+
+test('engine: a window that ignores layout switches stops being modeled optimistically', () => {
+  // Some windows never honor WM_INPUTLANGCHANGEREQUEST. Betting on the switch
+  // helps everywhere else, but repeating the bet on a window that has already
+  // proven it ignores the request would mis-model its keystrokes after every
+  // single correction — so one expired expectation is enough to stop guessing.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en', deferLayout: true });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space);
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+
+  engine._pendingLayout.until = Date.now() - 1; // the request was ignored
+  pressKey(engine, keymapK.D);
+  assert.ok(engine._ignoresLayoutSwitch.has('win-1'), 'the window is remembered as ignoring');
+
+  // A later correction in the same window must not raise a new expectation.
+  engine.resetRun();
+  engine.cooldownUntil = 0;
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space);
+  assert.strictEqual(engine._pendingLayout, null, 'no second bet on a window that ignores us');
 });

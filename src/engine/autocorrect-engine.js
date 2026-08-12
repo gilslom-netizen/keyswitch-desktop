@@ -61,6 +61,28 @@ const MAX_EVENT_LAG_MS = 150;
 // leave every future event looking "late" — and detection silently dead until
 // the app restarts (the "sometimes it just stops correcting" bug).
 const LAG_RECAL_MS = 2000;
+// How long to trust our OWN request to change the layout / CapsLock over what
+// the OS currently reports.
+//
+// Both changes are asynchronous, and both are read back through APIs that lag
+// them. The layout switch is a POSTED message (WM_INPUTLANGCHANGEREQUEST):
+// Windows hands posted messages to an app ahead of queued input regardless of
+// order, so the app applies the new layout before it renders the keys the user
+// is typing right now — but GetKeyboardLayout() keeps reporting the OLD layout
+// until that app actually pumps its queue, which our hook (running at the very
+// front of the input pipeline) always beats. CapsLock is injected as key
+// events and GetKeyState() lags them the same way.
+//
+// So for a few keystrokes right after a correction, asking the OS gives the
+// stale answer while the screen already shows the new one — the buffer records
+// 'a' where the app drew 'ש', the run desyncs from the screen, and from there
+// the next word is classified from garbage (missed correction) or "fixed" with
+// a run that no longer matches what's on screen (corrupted text). Modeling our
+// own pending change is strictly more accurate than re-reading it. The
+// expectation is confirmed and dropped the moment the OS agrees, and expires
+// on its own if the app ignored the request (some apps do), so a wrong guess
+// can never outlive a few keystrokes.
+const PENDING_STATE_MS = 300;
 
 const isWordChar = (c) => c != null && /[A-Za-z֐-׿0-9']/.test(c);
 const isBoundaryChar = (c) => c != null && !isWordChar(c);
@@ -126,6 +148,13 @@ class AutocorrectEngine extends EventEmitter {
     // streak of above-gate readings (see LAG_RECAL_MS).
     this._timeSkew = null;
     this._lagSince = 0;
+    // Changes we requested from the OS that it has not reported back yet —
+    // { value, until } each, see PENDING_STATE_MS and _effectiveLayout/Caps.
+    this._pendingLayout = null;
+    this._pendingCaps = null;
+    // Windows that were seen to IGNORE a layout-switch request (see
+    // _expectLayout). Their keystrokes keep being modeled from the OS.
+    this._ignoresLayoutSwitch = new Set();
 
     this.wordState = settings.get('acWordState') || {};
     // A long-lived tray session accumulates a hashed entry per rejected word
@@ -213,6 +242,52 @@ class AutocorrectEngine extends EventEmitter {
     this.emit('fix-tracking-ended');
   }
 
+  // The keyboard layout the focused app will use for the keys being typed
+  // RIGHT NOW — our own pending switch while it is still in flight, otherwise
+  // whatever the OS reports. See PENDING_STATE_MS for why the OS answer is the
+  // stale one here. Three things retire the expectation: the OS agreeing with
+  // it (confirmed), the deadline passing (the app ignored our request), and the
+  // user moving to a third layout entirely (nothing left to model).
+  _effectiveLayout() {
+    const actual = this.native.getForegroundLayout();
+    const p = this._pendingLayout;
+    if (!p) return actual;
+    if (actual === p.value) { this._pendingLayout = null; return actual; }
+    if (Date.now() > p.until) {
+      // The deadline passed with the OS never agreeing: this window did not
+      // honor the request. Some never do (Explorer reverts the layout on the
+      // next activation), so remember it and stop guessing for this window
+      // instead of mis-modeling its keystrokes again on every correction.
+      this._ignoresLayoutSwitch.add(p.windowId);
+      if (this._ignoresLayoutSwitch.size > 50) this._ignoresLayoutSwitch.clear();
+      this._pendingLayout = null;
+      return actual;
+    }
+    if (actual !== 'he' && actual !== 'en') { this._pendingLayout = null; return actual; }
+    return p.value;
+  }
+
+  // Same idea for CapsLock, which we change by injecting key events.
+  _effectiveCaps() {
+    const actual = this.native.isCapsLockOn();
+    const p = this._pendingCaps;
+    if (!p) return actual;
+    if (actual === p.value || Date.now() > p.until) {
+      this._pendingCaps = null;
+      return actual;
+    }
+    return p.value;
+  }
+
+  _expectLayout(lang) {
+    if (this._ignoresLayoutSwitch.has(this.windowId)) return;
+    this._pendingLayout = { value: lang, until: Date.now() + PENDING_STATE_MS, windowId: this.windowId };
+  }
+
+  _expectCaps(on) {
+    this._pendingCaps = { value: on, until: Date.now() + PENDING_STATE_MS };
+  }
+
   // How late are we processing this hook event, in ms? The hook thread stamps
   // events with its own clock (arbitrary base), so the offset to Date.now()
   // is unknown — the smallest offset observed so far is the zero-lag
@@ -288,6 +363,10 @@ class AutocorrectEngine extends EventEmitter {
     if (id !== this.windowId) {
       this.windowId = id;
       this.resetRun();
+      // The layout is per-window, so an expectation raised for the window we
+      // just left says nothing about this one — drop it and read the OS again.
+      // (CapsLock is global, so its expectation still stands.)
+      this._pendingLayout = null;
       // A different window is a fresh context: clear the anti-nag state left
       // over from rejections in the previous app/field, so detection is
       // immediately live here. Without this, on a long-running tray session
@@ -438,12 +517,12 @@ class AutocorrectEngine extends EventEmitter {
       return;
     }
 
-    const layout = this.native.getForegroundLayout();
+    const layout = this._effectiveLayout();
     // A third layout (Arabic, Russian, ...) — we can't model what's on screen,
     // and "correcting" text typed in it would corrupt it. Stay out of the way
     // until the user is back on Hebrew/English.
     if (layout !== 'he' && layout !== 'en') { this.buffer = ''; return; }
-    const caps = this.native.isCapsLockOn();
+    const caps = this._effectiveCaps();
     const ch = keymap.keyToChar(e.keycode, layout, !!e.shiftKey, caps);
     if (ch == null) return;
     this._appendChar(ch);
@@ -515,7 +594,7 @@ class AutocorrectEngine extends EventEmitter {
       (start < 2 || (!isWordChar(buf[start - 2]) && PUNCT_EXT_CHARS.indexOf(buf[start - 2]) < 0)))
       ? leadChar : null;
 
-    const capsOn = this.native.isCapsLockOn();
+    const capsOn = this._effectiveCaps();
     let word = plainWord;
     let wordStart = start;
     let wordEnd = coreEnd;
@@ -676,7 +755,7 @@ class AutocorrectEngine extends EventEmitter {
   // when the batch has fully echoed back and disarms on the spot. Until then,
   // any physical key that arrives raced AHEAD of the batch (hook order is
   // screen order) and is collected for the repair in _completeInjectGuard.
-  _armInjectGuard({ preText, typed, targetLayout, trackFix }) {
+  _armInjectGuard({ preText, typed, targetLayout, trackFix, evalAfter }) {
     const until = Date.now() + INJECT_GUARD_MS;
     this.ignoreUntil = until; // also blocks the mouse path while echoes are pending
     this._injectGuard = {
@@ -689,6 +768,7 @@ class AutocorrectEngine extends EventEmitter {
       typed,
       targetLayout: targetLayout || null,
       trackFix: !!trackFix,
+      evalAfter: !!evalAfter,
       strays: [],
       poisoned: false
     };
@@ -711,12 +791,31 @@ class AutocorrectEngine extends EventEmitter {
     const g = this._injectGuard;
     this._injectGuard = null;
     this.ignoreUntil = 0;
-    if (!g.strays.length && !g.poisoned) return;
+    if (!g.strays.length && !g.poisoned) {
+      // The screen is settled and the buffer matches it again. If the raced
+      // keystrokes this guard repaired had FINISHED a word (see evalAfter
+      // below), that word never got its space-keydown evaluation — the space
+      // was consumed as a stray, not processed as a boundary. Evaluating it
+      // now is the only chance it gets: without this, every word a fast typist
+      // completes while a correction is still landing is silently skipped, so
+      // typing straight through one correction quietly disables the next one.
+      if (g.evalAfter) {
+        try { this.evaluate(); } catch (err) { console.error('[KeySwitch] evaluate failed:', err); }
+      }
+      return;
+    }
     if (g.poisoned || !g.targetLayout || g.strays.length > g.preText.length) {
       this.resetRun();
       return;
     }
-    const caps = this.native.isCapsLockOn();
+    // The CapsLock state the RE-typed keystrokes must be resolved under is the
+    // one we are moving to, not the one the OS still reports: when the fix was
+    // a caps slip we already sent the CapsLock-off toggle, and its own hook
+    // echo lands after the text echoes that brought us here. Reading the OS
+    // directly returned the pre-fix `true` and mapped every raced key to a
+    // CAPITAL LATIN letter — so typing through a CapsLock correction re-injected
+    // exactly the gibberish the correction had just removed.
+    const caps = this._effectiveCaps();
     let strayText = '';
     for (const s of g.strays) {
       const ch = (s.keycode === keymap.UiohookKey.Space)
@@ -729,7 +828,17 @@ class AutocorrectEngine extends EventEmitter {
     }
     const preText = g.preText.slice(0, g.strays.length) + g.typed;
     const typed = g.typed + strayText;
-    this._armInjectGuard({ preText, typed, targetLayout: g.targetLayout, trackFix: g.trackFix });
+    // Evaluate once this repair has echoed back, but ONLY if the raced keys
+    // left the run sitting on a word boundary — that is the exact state
+    // evaluate() is built for. Mid-word (…"abc d") the last token is still
+    // being typed, and converting it would mangle a half-written word.
+    this._armInjectGuard({
+      preText,
+      typed,
+      targetLayout: g.targetLayout,
+      trackFix: g.trackFix,
+      evalAfter: g.evalAfter || /\s$/.test(strayText)
+    });
     const injected = this.native.replaceText(preText.length, typed);
     if (injected === false) {
       this._disarmInjectGuard();
@@ -744,7 +853,7 @@ class AutocorrectEngine extends EventEmitter {
   _applyFix(fix) {
     const { runStart, runOriginal, runCore, runTrail, runConverted, decision, word, capsOn } = fix;
     const targetLang = decision.direction === 'en2he' ? 'he' : 'en';
-    const prevLayout = this.native.getForegroundLayout();
+    const prevLayout = this._effectiveLayout();
 
     this._armInjectGuard({
       preText: runOriginal,
@@ -771,13 +880,19 @@ class AutocorrectEngine extends EventEmitter {
 
     // 2. CapsLock-first policy (per spec): a caps slip is fixed by turning
     //    CapsLock off, and only then do we check whether the layout is wrong.
+    //    Both changes are asynchronous and both are read back through APIs that
+    //    lag them, so each one we successfully request is also modeled until
+    //    the OS catches up — otherwise the next few keystrokes are interpreted
+    //    under the pre-fix state (see PENDING_STATE_MS).
     let capsFixed = false;
     if (capsOn) {
       capsFixed = this.native.toggleCapsLock() !== false;
+      if (capsFixed) this._expectCaps(false);
     }
     let layoutSwitched = false;
     if (prevLayout !== targetLang) {
       layoutSwitched = this.native.setForegroundLayout(targetLang);
+      if (layoutSwitched) this._expectLayout(targetLang);
     }
 
     this.buffer = this.buffer.slice(0, runStart) + runConverted + runTrail;
@@ -832,9 +947,9 @@ class AutocorrectEngine extends EventEmitter {
       return false;
     }
 
-    if (fix.capsFixed) this.native.toggleCapsLock();
+    if (fix.capsFixed && this.native.toggleCapsLock() !== false) this._expectCaps(true);
     if (fix.layoutSwitched && (fix.prevLayout === 'he' || fix.prevLayout === 'en')) {
-      this.native.setForegroundLayout(fix.prevLayout);
+      if (this.native.setForegroundLayout(fix.prevLayout)) this._expectLayout(fix.prevLayout);
     }
 
     this.buffer = this.buffer.slice(0, fix.runStart) + fix.original + fix.typedAfter;

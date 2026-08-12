@@ -78,6 +78,20 @@ function makeWin() {
   const INPUT_KEYBOARD = 1;
   const INPUT_SIZE = koffi.sizeof(INPUT);
 
+  // The REAL input-locale handles seen on the user's own windows, remembered
+  // per language the first time each is observed.
+  //
+  // LAYOUT_KLID below is a guess — "00000409" is US English specifically. On a
+  // machine whose English is UK/IL/…, LoadKeyboardLayoutW would force the US
+  // layout into the system's loaded list (KLF_ACTIVATE activates it system-wide
+  // since Windows 8) and then ask the window to switch to a layout the user
+  // never installed: a visible side effect, and a switch that may simply not
+  // stick. But we already read the active HKL on every keystroke, so the
+  // genuine handle for each language walks past us constantly — recording it is
+  // free and makes the common case exact. LoadKeyboardLayoutW stays as the
+  // fallback for a language we have not seen yet.
+  const observedHkl = { he: null, en: null };
+
   function keyInput(wVk, wScan, dwFlags) {
     return { type: INPUT_KEYBOARD, u: { ki: { wVk, wScan, dwFlags, time: 0, dwExtraInfo: 0 } } };
   }
@@ -105,17 +119,25 @@ function makeWin() {
       const tid = GetWindowThreadProcessId(hwnd, null);
       const hkl = GetKeyboardLayout(tid);
       const langId = Number(BigInt(koffi.address(hkl)) & 0xFFFFn);
-      if (langId === 0x040D) return 'he';
-      if ((langId & 0xFF) === 0x09) return 'en'; // any English variant
-      return 'other';
+      let lang = 'other';
+      if (langId === 0x040D) lang = 'he';
+      else if ((langId & 0xFF) === 0x09) lang = 'en'; // any English variant
+      // Remember the handle the user's own system actually uses for this
+      // language, so switching TO it later needs no guesswork (see observedHkl).
+      if (lang !== 'other' && !observedHkl[lang]) observedHkl[lang] = hkl;
+      return lang;
     },
 
     // Ask the focused window to switch its input language. Returns true if the
     // request was posted (the switch itself is asynchronous).
     setForegroundLayout(lang) {
-      const klid = LAYOUT_KLID[lang];
-      if (!klid) return false;
-      const hkl = LoadKeyboardLayoutW(klid, KLF_ACTIVATE);
+      let hkl = observedHkl[lang];
+      if (!hkl) {
+        const klid = LAYOUT_KLID[lang];
+        if (!klid) return false;
+        hkl = LoadKeyboardLayoutW(klid, KLF_ACTIVATE);
+      }
+      if (!hkl) return false;
       const hwnd = GetForegroundWindow();
       return !!PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, hkl);
     },
