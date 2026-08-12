@@ -111,6 +111,23 @@ var COMMON_EN = new Set(FULL_EN);
 var COMMON_HE = new Set(FULL_HE);
 var primaryLang = 'he';
 
+// Words this specific user taught the app by fixing them by hand (see
+// src/learning/personal-dict.js). Held separately from the shipped lists so
+// that applyPrimaryLang can rebuild those from scratch — as it does on every
+// primary-language change — without discarding what the user taught it.
+var personalEN = new Set();
+var personalHE = new Set();
+
+function setPersonalWords(words) {
+  personalEN = new Set();
+  personalHE = new Set();
+  for (const w of words || []) {
+    if (HEB_RANGE.test(w)) personalHE.add(w);
+    else personalEN.add(String(w).toLowerCase());
+  }
+  applyPrimaryLang(primaryLang);
+}
+
 function applyPrimaryLang(lang) {
   primaryLang = (lang === 'en' || lang === 'mixed') ? lang : 'he';
   COMMON_EN = new Set(FULL_EN);
@@ -128,6 +145,10 @@ function applyPrimaryLang(lang) {
   if (primaryLang === 'en') {
     EN_PRIMARY_ADD_EN.forEach((w) => COMMON_EN.add(w));
   }
+  // Applied last so a word the user explicitly taught is never dropped again
+  // by the primary-language "drop" lists above.
+  personalEN.forEach((w) => COMMON_EN.add(w));
+  personalHE.forEach((w) => COMMON_HE.add(w));
 }
 applyPrimaryLang('he');
 function swapChar(ch, dir) {
@@ -212,6 +233,8 @@ function classify(word, capsActive) {
 
 module.exports = {
   applyPrimaryLang,
+  setPersonalWords,
+  getPersonalWords: () => [...personalHE, ...personalEN],
   classify,
   swapLayout,
   getPrimaryLang: () => primaryLang,

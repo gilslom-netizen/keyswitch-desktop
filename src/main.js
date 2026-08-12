@@ -6,7 +6,7 @@
 // =============================================================================
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, clipboard, screen, shell, session, powerMonitor } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, globalShortcut, clipboard, screen, shell, session, powerMonitor, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -53,6 +53,7 @@ const native = require('./native/win');
 const { SettingsStore } = require('./settings-store');
 const { convertFullText } = require('./engine/shared_logic');
 const { AutocorrectEngine } = require('./engine/autocorrect-engine');
+const { LearningStore } = require('./learning');
 const { startHealthServer } = require('./health-server');
 
 const START_HIDDEN = process.argv.includes('--hidden');
@@ -65,6 +66,7 @@ let welcomeWin = null;
 let toastWin = null;
 let toastHideTimer = null;
 let currentToastType = null; // 'auto' | 'manual' | 'info' | null — which toast is showing
+let learning = null;
 let currentShortcut = null;
 let healthServer = null;
 let updateReady = false; // an update has been downloaded and will install on quit
@@ -85,6 +87,27 @@ function init() {
   settings = new SettingsStore(app.getPath('userData'));
 
   engine = new AutocorrectEngine({ native, settings });
+
+  // Local learning. Wrapped because it touches the filesystem and DPAPI at
+  // construction: if anything about it fails, the app must still correct text
+  // — learning is an enhancement, never a prerequisite.
+  try {
+    learning = new LearningStore({
+      dir: app.getPath('userData'),
+      secure: safeStorage,
+      settings,
+      native
+    });
+    learning.attach(engine);
+    // Per-app stance feeds back into the engine's gating (see evaluate()).
+    engine.appStance = () => {
+      try { return learning.profiles.stance(native.getForegroundProcessName()); } catch (e) { return 'normal'; }
+    };
+  } catch (e) {
+    console.error('[KeySwitch] learning layer unavailable:', e);
+    learning = null;
+  }
+
   engine.on('corrected', onAutoCorrected);
   // The auto-toast lives for as long as the correction's "session" does: when
   // the engine stops tracking the last fix (user left the field / clicked /
@@ -685,11 +708,43 @@ ipcMain.handle('settings:get-all', () => ({
   platformSupported: native.isSupported
 }));
 ipcMain.on('settings:set', (e, key, value) => {
-  const ALLOWED = ['autocorrectEnabled', 'showAutoToast', 'autoSound', 'showManualToast', 'manualSound', 'primaryLang', 'manualShortcut', 'launchAtLogin'];
+  const ALLOWED = ['autocorrectEnabled', 'showAutoToast', 'autoSound', 'showManualToast', 'manualSound', 'primaryLang', 'manualShortcut', 'launchAtLogin', 'learnLocally'];
   if (ALLOWED.includes(key)) settings.set(key, value);
 });
 ipcMain.handle('convert:text', (e, text) => convertFullText(text || ''));
 ipcMain.handle('stats:get', () => getStats());
+
+// ---------------------------------------------------------------------------
+// Local learning IPC. Every one of these is a control the user drives from
+// the settings window; none of them sends anything anywhere.
+// ---------------------------------------------------------------------------
+ipcMain.handle('learning:overview', () => {
+  if (!learning) return { available: false, enabled: false, entries: 0, byReason: {}, learned: [], suggestions: [] };
+  try { return learning.overview(); } catch (err) {
+    console.error('[KeySwitch] learning overview failed:', err);
+    return { available: false, enabled: false, entries: 0, byReason: {}, learned: [], suggestions: [] };
+  }
+});
+ipcMain.handle('learning:accept', (e, word) => {
+  if (!learning || typeof word !== 'string') return null;
+  try { return learning.acceptSuggestion(word); } catch (err) { return null; }
+});
+ipcMain.on('learning:decline', (e, word) => {
+  if (learning && typeof word === 'string') {
+    try { learning.declineSuggestion(word); } catch (err) {}
+  }
+});
+ipcMain.on('learning:forget-word', (e, word) => {
+  if (learning && typeof word === 'string') {
+    try { learning.personal.forget(word); } catch (err) {}
+  }
+});
+ipcMain.on('learning:forget-all', () => {
+  if (learning) { try { learning.forgetAll(); } catch (err) {} }
+});
+ipcMain.on('learning:forget-hour', () => {
+  if (learning) { try { learning.forgetLastHour(); } catch (err) {} }
+});
 ipcMain.on('toast:action', (e, action) => {
   if (action === 'revert') {
     // revertLastFix reaches Win32 (SendInput/koffi) — unlike the keyboard-hook

@@ -22,6 +22,112 @@ document.addEventListener('DOMContentLoaded', async () => {
   const shortcutHint = document.getElementById('shortcutHint');
   const backBtn = document.getElementById('backBtn');
   const donateLink = document.getElementById('donateLink');
+  const learnLocallyToggle = document.getElementById('learnLocallyToggle');
+  const learnPanel = document.getElementById('learnPanel');
+  const learnList = document.getElementById('learnList');
+  const learnSuggestion = document.getElementById('learnSuggestion');
+  const forgetAllBtn = document.getElementById('forgetAllBtn');
+  const forgetHourBtn = document.getElementById('forgetHourBtn');
+
+  // -------------------------------------------------------------------------
+  // "My dictionary" — words KeySwitch learned from this user, and the words it
+  // suspects it missed. Everything shown here lives only on this machine, and
+  // every row can be removed. Visibility is the point: a feature that watches
+  // typing has to show its work, or it is indistinguishable from one that
+  // hides it.
+  // -------------------------------------------------------------------------
+  async function refreshLearning() {
+    if (!learnPanel || !ks.learningOverview) return;
+    let info;
+    try { info = await ks.learningOverview(); } catch (e) { return; }
+    learnPanel.style.display = info.enabled ? '' : 'none';
+    if (!info.enabled) return;
+
+    // One suggestion at a time — a wall of questions is a chore, one is a
+    // pleasant micro-interaction.
+    learnSuggestion.textContent = '';
+    const s = (info.suggestions || [])[0];
+    if (s) {
+      const card = document.createElement('div');
+      card.className = 'learn-card';
+      const q = document.createElement('div');
+      q.className = 'q';
+      q.append('שמתי לב שתיקנתם בעצמכם את ');
+      const w = document.createElement('span');
+      w.className = 'w';
+      w.dir = 'auto';
+      w.textContent = s.word;
+      q.append(w, ' — להוסיף אותה למילון?');
+      const btns = document.createElement('div');
+      btns.className = 'learn-btns';
+      const yes = document.createElement('button');
+      yes.textContent = 'כן, תלמד';
+      yes.addEventListener('click', async () => {
+        await ks.learningAccept(s.word);
+        refreshLearning();
+      });
+      const no = document.createElement('button');
+      no.className = 'no';
+      no.textContent = 'לא, תודה';
+      no.addEventListener('click', () => {
+        ks.learningDecline(s.word);
+        refreshLearning();
+      });
+      btns.append(yes, no);
+      card.append(q, btns);
+      learnSuggestion.append(card);
+    }
+
+    learnList.textContent = '';
+    const learned = info.learned || [];
+    if (!learned.length) {
+      const empty = document.createElement('div');
+      empty.className = 'learn-empty';
+      empty.textContent = 'עדיין לא נלמדו מילים. תקנו מילה בעצמכם פעמיים ו-KeySwitch יציע ללמוד אותה.';
+      learnList.append(empty);
+      return;
+    }
+    for (const item of learned) {
+      const row = document.createElement('div');
+      row.className = 'learn-item';
+      const left = document.createElement('div');
+      const word = document.createElement('span');
+      word.dir = 'auto';
+      word.textContent = item.word;
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = item.active ? 'פעילה' : 'ממתינה לאישור נוסף';
+      left.append(word, meta);
+      const del = document.createElement('button');
+      del.textContent = '🗑';
+      del.title = 'הסר מהמילון';
+      del.addEventListener('click', () => {
+        ks.learningForgetWord(item.word);
+        refreshLearning();
+      });
+      row.append(left, del);
+      learnList.append(row);
+    }
+  }
+
+  if (learnLocallyToggle) {
+    learnLocallyToggle.addEventListener('change', () => {
+      ks.setSetting('learnLocally', learnLocallyToggle.checked);
+      refreshLearning();
+    });
+  }
+  if (forgetAllBtn) {
+    forgetAllBtn.addEventListener('click', () => {
+      ks.learningForgetAll();
+      refreshLearning();
+    });
+  }
+  if (forgetHourBtn) {
+    forgetHourBtn.addEventListener('click', () => {
+      ks.learningForgetHour();
+      refreshLearning();
+    });
+  }
 
   async function doConvert(text) {
     if (!text) {
@@ -67,7 +173,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     settingsView.style.display = show ? 'block' : 'none';
     mainView.style.display = show ? 'none' : 'block';
   }
-  settingsBtn.addEventListener('click', () => showSettings(settingsView.style.display === 'none'));
+  settingsBtn.addEventListener('click', () => {
+    const show = settingsView.style.display === 'none';
+    showSettings(show);
+    if (show) refreshLearning();
+  });
   backBtn.addEventListener('click', () => showSettings(false));
 
   donateLink.addEventListener('click', (e) => {
@@ -89,10 +199,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   manualSoundToggle.checked = s.manualSound !== false;
   primaryLangSelect.value = s.primaryLang || 'he';
   launchAtLoginToggle.checked = s.launchAtLogin !== false;
+  if (learnLocallyToggle) learnLocallyToggle.checked = s.learnLocally !== false;
   shortcutCapture.textContent = s.manualShortcut || 'Alt+Shift+J';
   shortcutHint.textContent = s.manualShortcut || 'Alt+Shift+J';
   document.getElementById('versionLabel').textContent = 'גרסה ' + (s.appVersion || '');
   if (!s.platformSupported) document.getElementById('unsupportedBox').style.display = 'block';
+  refreshLearning();
 
   autocorrectToggle.addEventListener('change', () => ks.setSetting('autocorrectEnabled', autocorrectToggle.checked));
   autoNotifySelect.addEventListener('change', () => {

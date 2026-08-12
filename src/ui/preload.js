@@ -15,5 +15,12 @@ contextBridge.exposeInMainWorld('keyswitch', {
   toastResize: (height) => ipcRenderer.send('toast:resize', height),
   onPlaySound: (cb) => ipcRenderer.on('sound:play', (e, dataUri) => cb(dataUri)),
   openExternal: (url) => ipcRenderer.send('open-external', url),
-  closeWelcome: () => ipcRenderer.send('welcome:done')
+  closeWelcome: () => ipcRenderer.send('welcome:done'),
+  // Local learning — all of these act on data that never leaves this machine.
+  learningOverview: () => ipcRenderer.invoke('learning:overview'),
+  learningAccept: (word) => ipcRenderer.invoke('learning:accept', word),
+  learningDecline: (word) => ipcRenderer.send('learning:decline', word),
+  learningForgetWord: (word) => ipcRenderer.send('learning:forget-word', word),
+  learningForgetAll: () => ipcRenderer.send('learning:forget-all'),
+  learningForgetHour: () => ipcRenderer.send('learning:forget-hour')
 });

@@ -31,6 +31,8 @@ function makeStub() {
     getForegroundWindowId: () => '0',
     getForegroundLayout: () => 'en',
     setForegroundLayout: () => false,
+    getForegroundWindowTitle: () => null,
+    getForegroundProcessName: () => null,
     isCapsLockOn: () => false,
     toggleCapsLock: () => {},
     sendUnicodeText: () => {},
@@ -68,6 +70,30 @@ function makeWin() {
   const SendInput = user32.func('uint32 __stdcall SendInput(uint32, KS_INPUT*, int32)');
   const MessageBeep = user32.func('bool __stdcall MessageBeep(uint32)');
   const PlaySoundW = winmm.func('bool __stdcall PlaySoundW(void*, void*, uint32)');
+
+  // Foreground-window context, used ONLY by the learning layer to decide
+  // whether a window is one we refuse to learn from (a password manager, a
+  // credential prompt). Declared in its own guarded block: everything above is
+  // load-bearing, and makeWin() throwing would drop the whole app to the
+  // no-op stub — so a koffi signature this build dislikes must disable these
+  // two lookups alone, not correction itself.
+  let GetWindowTextW = null;
+  let GetWindowThreadProcessIdOut = null;
+  let OpenProcess = null;
+  let QueryFullProcessImageNameW = null;
+  let CloseHandle = null;
+  try {
+    const kernel32 = koffi.load('kernel32.dll');
+    GetWindowTextW = user32.func('int32 __stdcall GetWindowTextW(void*, _Out_ void*, int32)');
+    GetWindowThreadProcessIdOut = user32.func('uint32 __stdcall GetWindowThreadProcessId(void*, _Out_ uint32*)');
+    OpenProcess = kernel32.func('void* __stdcall OpenProcess(uint32, bool, uint32)');
+    QueryFullProcessImageNameW = kernel32.func('bool __stdcall QueryFullProcessImageNameW(void*, uint32, _Out_ void*, _Inout_ uint32*)');
+    CloseHandle = kernel32.func('bool __stdcall CloseHandle(void*)');
+  } catch (e) {
+    GetWindowTextW = null;
+    console.error('[KeySwitch] window-context lookups unavailable:', e && e.message);
+  }
+  const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
   const SND = { ASYNC: 0x0001, NODEFAULT: 0x0002, MEMORY: 0x0004 };
   // The WAV buffer currently handed to PlaySoundW. SND_ASYNC means winmm keeps
@@ -144,6 +170,45 @@ function makeWin() {
 
     isCapsLockOn() {
       return (GetKeyState(VK.CAPITAL) & 1) === 1;
+    },
+
+    // Title of the focused window, or null if it can't be read. Used only to
+    // recognize credential prompts — never stored, never logged.
+    getForegroundWindowTitle() {
+      if (!GetWindowTextW) return null;
+      try {
+        const buf = Buffer.alloc(512);
+        const n = GetWindowTextW(GetForegroundWindow(), buf, 255);
+        if (!n || n < 0) return null;
+        return buf.toString('utf16le', 0, Math.min(n * 2, buf.length));
+      } catch (e) {
+        return null;
+      }
+    },
+
+    // Executable name of the focused window's process ("chrome.exe"), or null.
+    // PROCESS_QUERY_LIMITED_INFORMATION is deliberately the weakest right that
+    // answers the question — it works without elevation and reads nothing out
+    // of the target process.
+    getForegroundProcessName() {
+      if (!GetWindowThreadProcessIdOut || !OpenProcess || !QueryFullProcessImageNameW) return null;
+      let handle = null;
+      try {
+        const pid = [0];
+        GetWindowThreadProcessIdOut(GetForegroundWindow(), pid);
+        if (!pid[0]) return null;
+        handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid[0]);
+        if (!handle) return null;
+        const buf = Buffer.alloc(1024);
+        const size = [512];
+        if (!QueryFullProcessImageNameW(handle, 0, buf, size)) return null;
+        const full = buf.toString('utf16le', 0, Math.min(size[0] * 2, buf.length));
+        return full.split(/[\\/]/).pop() || null;
+      } catch (e) {
+        return null;
+      } finally {
+        if (handle && CloseHandle) { try { CloseHandle(handle); } catch (e) {} }
+      }
     },
 
     // Returns false when the events were blocked (e.g. UIPI: the focused

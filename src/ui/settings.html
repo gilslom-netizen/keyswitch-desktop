@@ -130,6 +130,35 @@
       gap: 10px;
     }
     .toggle-row .sub { font-size: 11px; color: #6a8abf; margin-top: 2px; }
+    .learn-panel { margin-top: 10px; }
+    .learn-card {
+      background: #16213e; border: 1px solid #2a3f5f; border-radius: 10px;
+      padding: 10px 12px; margin-bottom: 8px;
+    }
+    .learn-card .q { font-size: 13px; color: #b0c4de; margin-bottom: 8px; }
+    .learn-card .w { color: #7eb8f7; font-weight: 700; }
+    .learn-btns { display: flex; gap: 8px; }
+    .learn-btns button {
+      flex: 1; border: 0; border-radius: 8px; padding: 6px 0; cursor: pointer;
+      font-family: inherit; font-size: 12px; color: #eaf2ff; background: #24406e;
+    }
+    .learn-btns button.no { background: #33304a; }
+    .learn-list { max-height: 168px; overflow-y: auto; }
+    .learn-item {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 6px 8px; border-bottom: 1px solid #22304d; font-size: 13px;
+    }
+    .learn-item:last-child { border-bottom: 0; }
+    .learn-item .meta { font-size: 11px; color: #6a8abf; }
+    .learn-item button {
+      border: 0; background: transparent; color: #8aa0c0; cursor: pointer; font-size: 14px;
+    }
+    .learn-empty { font-size: 12px; color: #6a8abf; padding: 8px 0; }
+    .learn-danger { display: flex; gap: 8px; margin-top: 8px; }
+    .learn-danger button {
+      flex: 1; border: 1px solid #4a3040; background: transparent; color: #d08a9a;
+      border-radius: 8px; padding: 6px 0; cursor: pointer; font-family: inherit; font-size: 12px;
+    }
     .switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
     .switch input { opacity: 0; width: 0; height: 0; }
     .slider { position: absolute; cursor: pointer; inset: 0; background: #0f3460; border-radius: 24px; transition: background 0.2s; }
@@ -214,6 +243,19 @@
     <div class="toggle-row">
       <div>קיצור מקלדת להמרה ידנית<div class="sub">לחצו על הקיצור ואז הקישו את הצירוף החדש</div></div>
       <div class="shortcut-capture" id="shortcutCapture" tabindex="0">Alt+Shift+J</div>
+    </div>
+    <div class="toggle-row">
+      <div>למידה מקומית<div class="sub">KeySwitch לומד מילים שתיקנתם בעצמכם. המידע נשמר מוצפן במחשב שלכם בלבד ולא נשלח לשום מקום</div></div>
+      <label class="switch"><input type="checkbox" id="learnLocallyToggle" /><span class="slider"></span></label>
+    </div>
+    <div class="learn-panel" id="learnPanel">
+      <div class="settings-title" style="margin-top:14px;">📖 המילון שלי</div>
+      <div id="learnSuggestion"></div>
+      <div class="learn-list" id="learnList"></div>
+      <div class="learn-danger">
+        <button id="forgetHourBtn" title="מוחק את מה שנלמד בשעה האחרונה">שכח את השעה האחרונה</button>
+        <button id="forgetAllBtn" title="מוחק את כל מה שנלמד">מחק הכל</button>
+      </div>
     </div>
     <button class="settings-action settings-back" id="backBtn">חזרה</button>
   </div>

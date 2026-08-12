@@ -83,6 +83,44 @@ const LAG_RECAL_MS = 2000;
 // on its own if the app ignored the request (some apps do), so a wrong guess
 // can never outlive a few keystrokes.
 const PENDING_STATE_MS = 300;
+// Backspaces closer together than this are one erasure of one fragment.
+const DELETE_STITCH_MS = 3000;
+// How long after erasing something a retyped word still counts as the user
+// fixing THAT text by hand (the self-correction signal).
+const SELF_CORRECT_WINDOW_MS = 20000;
+const DELETE_RING_MAX = 8;
+const DECLINE_MAX = 20;
+
+// Are these the same word, allowing for the user having also fixed a typo
+// while they were retyping it? Exact for short words (where a single edit is
+// most of the word); one edit of slack for longer ones.
+function isCloseEnough(a, b) {
+  a = a.toLowerCase();
+  b = b.toLowerCase();
+  if (a === b) return true;
+  if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+  return levenshtein(a, b, 1) <= 1;
+}
+
+// Levenshtein distance, abandoned as soon as it provably exceeds `max`.
+function levenshtein(a, b, max) {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(
+        prev[j] + 1,
+        cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
 
 const isWordChar = (c) => c != null && /[A-Za-z֐-׿0-9']/.test(c);
 const isBoundaryChar = (c) => c != null && !isWordChar(c);
@@ -155,6 +193,18 @@ class AutocorrectEngine extends EventEmitter {
     // Windows that were seen to IGNORE a layout-switch request (see
     // _expectLayout). Their keystrokes keep being modeled from the OS.
     this._ignoresLayoutSwitch = new Set();
+    // Text the USER erased (never our own injected backspaces, which are
+    // swallowed as echoes). This is what makes a missed correction visible:
+    // when the text they erase flips to the text they then retype, they were
+    // fixing a layout mistake by hand that we should have caught. The ring
+    // therefore has to OUTLIVE resetRun() — erasing a word is exactly the kind
+    // of event that ends a run — and is only dropped on a window change, where
+    // it would no longer describe the same text. See _recordDeletion.
+    this._deleted = [];
+    this._pendingDelete = null;
+    // Why evaluate() declined to fix a word, keyed by the word, so a later
+    // self-correction can be attributed to the gate that caused it.
+    this._declines = new Map();
 
     this.wordState = settings.get('acWordState') || {};
     // A long-lived tray session accumulates a hashed entry per rejected word
@@ -240,6 +290,57 @@ class AutocorrectEngine extends EventEmitter {
   _endFixTracking() {
     this.lastFix = null;
     this.emit('fix-tracking-ended');
+  }
+
+  // ---------------------------------------------------------------------------
+  // DELETION TRACKING — the raw material for "we missed a correction"
+  // ---------------------------------------------------------------------------
+  // Backspace erases right-to-left, so consecutive presses are stitched onto
+  // the FRONT of the fragment being built. A pause or a different key closes
+  // the fragment; only fragments containing an actual word character are kept.
+  _recordDeletion(text) {
+    if (!text) return;
+    const now = Date.now();
+    const p = this._pendingDelete;
+    if (p && now - p.time < DELETE_STITCH_MS) {
+      p.text = text + p.text;
+      p.time = now;
+      return;
+    }
+    this._closeDeletion();
+    this._pendingDelete = { text, time: now };
+  }
+
+  _closeDeletion() {
+    const p = this._pendingDelete;
+    this._pendingDelete = null;
+    if (!p) return;
+    if (!/[A-Za-z֐-׿]/.test(p.text)) return; // punctuation/space only — nothing to learn
+    this._deleted.push(p);
+    if (this._deleted.length > DELETE_RING_MAX) this._deleted.shift();
+  }
+
+  // Everything erased recently enough that a retyped word could plausibly be
+  // the SAME word in the other layout.
+  _recentDeletions() {
+    const now = Date.now();
+    const all = this._pendingDelete ? this._deleted.concat([this._pendingDelete]) : this._deleted;
+    return all.filter((d) => now - d.time <= SELF_CORRECT_WINDOW_MS);
+  }
+
+  _clearDeletions() {
+    this._deleted = [];
+    this._pendingDelete = null;
+  }
+
+  // Record why a word was NOT corrected, so that if the user then fixes it by
+  // hand we can say which gate cost them the correction instead of guessing.
+  _decline(reason, word) {
+    if (!word) return;
+    this._declines.set(word, { reason, time: Date.now() });
+    if (this._declines.size > DECLINE_MAX) {
+      this._declines.delete(this._declines.keys().next().value);
+    }
   }
 
   // The keyboard layout the focused app will use for the keys being typed
@@ -367,6 +468,9 @@ class AutocorrectEngine extends EventEmitter {
       // just left says nothing about this one — drop it and read the OS again.
       // (CapsLock is global, so its expectation still stands.)
       this._pendingLayout = null;
+      // Text erased in another window says nothing about what is typed here.
+      this._clearDeletions();
+      this._declines.clear();
       // A different window is a fresh context: clear the anti-nag state left
       // over from rejections in the previous app/field, so detection is
       // immediately live here. Without this, on a long-running tray session
@@ -462,6 +566,25 @@ class AutocorrectEngine extends EventEmitter {
     }
     this.lastKeyTime = now;
 
+    // Ctrl+Backspace is the most common way there is to delete a word you just
+    // mistyped — which makes it the single most informative keystroke the
+    // engine sees, and it used to be thrown away by the blanket shortcut rule
+    // below. Record the word it removes before dropping the run.
+    //
+    // The run itself is still dropped rather than modeled: what Ctrl+Backspace
+    // actually erases differs between applications (whether the trailing space
+    // goes with the word, and some older Win32 edit controls insert a literal
+    // DEL character instead of deleting at all), and a buffer that disagrees
+    // with the screen is exactly what makes a later correction erase the wrong
+    // characters. Guessing here would risk corruption to save a reset that
+    // costs almost nothing.
+    if (e.ctrlKey && !e.altKey && !e.metaKey && e.keycode === keymap.UiohookKey.Backspace) {
+      const m = this.buffer.match(/[^\s]+\s*$/);
+      if (m) this._recordDeletion(m[0]);
+      this._closeDeletion();
+      this.resetRun();
+      return;
+    }
     // Shortcuts select/paste/undo/jump — the run model no longer matches the
     // screen, so drop it (same rule as the extension's live session).
     if (e.ctrlKey || e.metaKey || e.altKey) { this.resetRun(); return; }
@@ -480,8 +603,20 @@ class AutocorrectEngine extends EventEmitter {
     if (e.keycode === keymap.UiohookKey.Backspace) {
       if (this.lastFix) {
         if (this.lastFix.typedAfter.length) this.lastFix.typedAfter = this.lastFix.typedAfter.slice(0, -1);
-        else this._endFixTracking(); // deleting into the fixed text — stop tracking
+        else {
+          // Erasing into text we just "corrected" is the user rejecting it
+          // without touching the toast — the strongest implicit false-positive
+          // signal there is, and it used to be discarded silently.
+          this.emit('fix-undone', {
+            original: this.lastFix.original,
+            converted: this.lastFix.converted,
+            triggerWord: this.lastFix.triggerWord,
+            targetLang: this.lastFix.targetLang
+          });
+          this._endFixTracking();
+        }
       }
+      if (this.buffer.length) this._recordDeletion(this.buffer[this.buffer.length - 1]);
       this.buffer = this.buffer.slice(0, -1);
       return;
     }
@@ -529,6 +664,7 @@ class AutocorrectEngine extends EventEmitter {
   }
 
   _appendChar(ch) {
+    this._closeDeletion(); // typing again ends whatever was being erased
     this.buffer += ch;
     this._trimBuffer();
     if (this.lastFix) {
@@ -561,8 +697,6 @@ class AutocorrectEngine extends EventEmitter {
   evaluate() {
     if (!this.enabled) return;
     const now = Date.now();
-    if (now < this.cooldownUntil) return;
-    if (this.hardOff && this.hardOff.windowId === this.windowId && now < this.hardOff.until) return;
 
     const buf = this.buffer;
     const rawEnd = buf.replace(/\s+$/, '').length;
@@ -648,7 +782,31 @@ class AutocorrectEngine extends EventEmitter {
       if (leadPunct === '/' && wordStart === start) { wordStart = start - 1; word = '/' + word; }
     }
 
-    if (this._isSuppressed(word)) return;
+    // The user retyping, in the other layout, something they just erased is
+    // them fixing a layout mistake BY HAND — a correction we owed them and
+    // did not deliver. Checked before the gates below so it is reported even
+    // when the retyped word is itself perfectly ordinary (the usual case:
+    // they erased gibberish and typed the real word). Skipped when this word
+    // is itself a mistake we are about to fix, which is a different story.
+    if (cls.kind !== 'wrong') this._checkSelfCorrection(word, buf, wordStart);
+
+    // Anti-nag gates. These sit AFTER classification (rather than at the top
+    // of evaluate, where they used to short-circuit immediately) purely so the
+    // word that each one silenced can be named in _decline — the confidence
+    // window is still never touched when one of them fires, so behavior is
+    // unchanged.
+    if (now < this.cooldownUntil) { this._decline('cooldown', word); return; }
+    if (this.hardOff && this.hardOff.windowId === this.windowId && now < this.hardOff.until) {
+      this._decline('hard-off', word);
+      return;
+    }
+    if (this._isSuppressed(word)) { this._decline('suppressed', word); return; }
+    // An app where this user keeps rejecting corrections (a terminal, an IDE,
+    // a game chat) has earned the benefit of the doubt permanently, not just
+    // for the lifetime of one window handle. Supplied by the learning layer;
+    // absent, this is always 'normal' and nothing changes.
+    if (this.appStance && this.appStance() === 'quiet') { this._decline('app-quiet', word); return; }
+    if (cls.kind === 'unknown') { this._decline('not-in-dictionary', word); return; }
 
     // First-word safety. The engine can't read the screen, so for the FIRST
     // word of a run (nothing modeled to its left) it cannot know whether more
@@ -669,11 +827,15 @@ class AutocorrectEngine extends EventEmitter {
       // the raw token undercounts. ",rh." looks like 2 letters but is the
       // 4-letter word "תריץ" — counting raw was what wrongly held it back.
       const letters = dict.swapLayout(word, cls.direction).replace(/[^A-Za-z֐-׿]/g, '').length;
-      if (this._coldResume || letters < 3) return;
+      if (this._coldResume) { this._decline('cold-resume', word); return; }
+      if (letters < 3) { this._decline('first-word-guard', word); return; }
     }
 
     const decision = this._applyConfidenceGate(cls);
-    if (!decision) return;
+    if (!decision) {
+      if (cls.kind === 'wrong') this._decline('confidence', word);
+      return;
+    }
 
     let runStart = computeRunStart(buf, 0, wordEnd, decision.direction);
     // Never drag a PREVIOUS correction's output back into the run. computeRunStart
@@ -714,6 +876,48 @@ class AutocorrectEngine extends EventEmitter {
     if (!runCore || runConverted === runCore) return;
 
     this._applyFix({ runStart, runOriginal, runCore, runTrail, runConverted, decision, word, capsOn });
+  }
+
+  // Did the user just retype, by hand, something we should have converted for
+  // them? Compares the word they finished against everything they recently
+  // erased, flipped through both layouts. A hit means: they typed a word in
+  // the wrong layout, we did not catch it, and they cleaned it up themselves.
+  //
+  // Nothing is stored here — the engine only reports. Whether the word may be
+  // written down at all is decided by the learning layer's filters, because
+  // arbitrary typed text can be a password and this engine has no way to know.
+  _checkSelfCorrection(intended, buf, wordStart) {
+    const deletions = this._recentDeletions();
+    if (!deletions.length) return;
+    const clean = (s) => s.replace(/^[^A-Za-z֐-׿,./;']+/, '').replace(/[^A-Za-z֐-׿,./;']+$/, '');
+    const target = clean(intended);
+    if (target.length < 2) return;
+
+    for (let i = deletions.length - 1; i >= 0; i--) {
+      const typed = clean(deletions[i].text);
+      if (typed.length < 2 || typed === target) continue;
+      for (const direction of ['en2he', 'he2en']) {
+        if (!isCloseEnough(dict.swapLayout(typed, direction), target)) continue;
+        const record = this._declines.get(typed);
+        this._deleted = this._deleted.filter((d) => d !== deletions[i]);
+        if (this._pendingDelete === deletions[i]) this._pendingDelete = null;
+        this.emit('missed-correction', {
+          typed,
+          intended: target,
+          direction,
+          // Why we didn't catch it. No decline record means evaluate() never
+          // even saw the word: the user erased it before pressing space, so
+          // there was never an opportunity — worth counting (they are not
+          // waiting for us) but it is not a detection failure.
+          reason: record ? record.reason : 'pre-empted',
+          // A run carrying digits or symbols is treated as unrecordable by the
+          // learning layer; surfaced here because only the engine sees the run.
+          runHasSensitiveChars: /[^A-Za-z֐-׿\s,./;']/.test(buf.slice(0, wordStart) + target),
+          windowId: this.windowId
+        });
+        return;
+      }
+    }
   }
 
   // Confidence-window gate. Takes an already-computed classify() result

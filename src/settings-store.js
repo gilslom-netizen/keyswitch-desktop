@@ -40,7 +40,19 @@ const DEFAULTS = {
   totalCorrectedWords: 0,
   totalAutoCorrectedWords: 0,
   totalManualCorrectedWords: 0,
-  acWordState: {}
+  acWordState: {},
+  // Local learning (src/learning). ON by default and deliberately so: nothing
+  // it produces ever leaves this machine — there is no upload path in the code
+  // — and what it produces is a dictionary of the user's own words that makes
+  // corrections work where they previously didn't. It can be turned off, and
+  // everything it stored can be erased, from the settings window.
+  learnLocally: true,
+  // Words offered in the "help us get it right" card and waved away. Kept so
+  // the same word is never suggested twice.
+  learnDeclined: [],
+  // Per-application counters (see src/learning/app-profiles.js). Process names
+  // and three integers — no text the user typed.
+  appProfiles: {}
 };
 
 class SettingsStore extends EventEmitter {
