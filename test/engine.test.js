@@ -965,22 +965,57 @@ test('engine: ? ! " ( ) [ ] close a word and trigger the correction', () => {
     for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
     pressKey(engine, keycode, { shiftKey });
     assert.strictEqual(native.calls.backspaces, 5, `${mark}: the mark is erased with the word`);
-    assert.strictEqual(native.calls.typed, 'שלום' + native.calls.typed.slice(4),
-      `${mark}: word converted`);
     assert.ok(native.calls.typed.startsWith('שלום'), `${mark}: converted to שלום`);
-    assert.strictEqual(native.calls.typed.length, 5, `${mark}: the mark is retyped verbatim`);
+    assert.strictEqual(native.calls.typed.length, 5, `${mark}: the mark comes back with it`);
     assert.deepStrictEqual(native.calls.layoutSet, ['he'], `${mark}: layout switched`);
   }
 });
 
-test('engine: a boundary mark is carried through verbatim, not converted', () => {
+test('engine: ? ! " pass through a correction unchanged', () => {
+  const keymapK = keymap.UiohookKey;
+  for (const [mark, keycode] of [['?', keymapK.Slash], ['!', keymapK['1']], ['"', keymapK.Quote]]) {
+    const native = makeFakeNative({ layout: 'en' });
+    const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+    for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+    pressKey(engine, keycode, { shiftKey: true });
+    assert.strictEqual(native.calls.typed, 'שלום' + mark);
+    assert.strictEqual(engine.buffer, 'שלום' + mark);
+  }
+});
+
+test('engine: brackets are MIRRORED by a correction, as the Hebrew layout does', () => {
+  // Shift+9 is "(" on the English layout and ")" on the Hebrew one — the
+  // layout swaps them deliberately, because in right-to-left text a logical
+  // ")" is what renders as the opening bracket. convertFullText mirrors them
+  // for exactly that reason and the engine must not "helpfully" preserve them:
+  // doing so puts the wrong bracket on every parenthesised Hebrew correction.
+  const keymapK = keymap.UiohookKey;
+  const cases = [
+    [keymapK['9'], true, '('],  // typed "(" → must come back as ")"
+    [keymapK['0'], true, ')'],
+    [keymapK.BracketLeft, false, '['],
+    [keymapK.BracketRight, false, ']']
+  ];
+  const mirror = { '(': ')', ')': '(', '[': ']', ']': '[' };
+  for (const [keycode, shiftKey, typedMark] of cases) {
+    const native = makeFakeNative({ layout: 'en' });
+    const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+    for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+    pressKey(engine, keycode, { shiftKey });
+    assert.strictEqual(native.calls.typed, 'שלום' + mirror[typedMark],
+      `"${typedMark}" must come back as "${mirror[typedMark]}"`);
+  }
+});
+
+test('engine: a LEADING bracket is mirrored too, not left behind', () => {
   const keymapK = keymap.UiohookKey;
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  pressKey(engine, keymapK['9'], { shiftKey: true }); // "("
   for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
-  pressKey(engine, keymapK.Slash, { shiftKey: true });
-  assert.strictEqual(native.calls.typed, 'שלום?');
-  assert.strictEqual(engine.buffer, 'שלום?');
+  pressKey(engine, keymapK.Space);
+  assert.strictEqual(native.calls.backspaces, 6, 'the bracket is part of the run');
+  assert.strictEqual(native.calls.typed, ')שלום ');
 });
 
 test('engine: , . ; / still are NOT boundaries — they are letters on the other layout', () => {
@@ -1293,61 +1328,110 @@ test('engine: an instant fire during the cooldown is held', () => {
 // ---------------------------------------------------------------------------
 // fuzz — invariants that must hold no matter what the user types
 // ---------------------------------------------------------------------------
-test('engine: random typing never throws and never desyncs the model', () => {
+test('engine: driven typing never throws and never desyncs the model', () => {
   // The engine reconstructs the screen from a keystroke stream, so its one
-  // non-negotiable invariant is that what it asks to ERASE is exactly what its
-  // own model says is on screen at that point. If those ever disagree, a
+  // non-negotiable invariant is that what it asks to ERASE is exactly the
+  // slice of its own model at the offset it names. If those ever disagree, a
   // correction eats the wrong characters — the corruption class this whole
-  // engine is built to avoid. Drive it with arbitrary input and check that.
+  // engine exists to avoid.
+  //
+  // Two things this harness has to get right, both learned the hard way:
+  //   * The input must actually PRODUCE corrections. Uniformly random
+  //     keystrokes essentially never spell a dictionary word, so the stream is
+  //     built from real mistyped words; a fuzzer that never reaches the code
+  //     it guards is worse than no fuzzer, because it reads as coverage.
+  //   * Violations are COLLECTED, not thrown. _onKeydown deliberately swallows
+  //     exceptions so a hook callback can never take down the process, which
+  //     means an assertion thrown from inside a fix is silently eaten.
   const K = keymap.UiohookKey;
-  const pool = [
-    K.A, K.K, K.U, K.O, K.H, K.E, K.L, K.S, K.D, K.T, K.I, K.N, K.M, K.C, K.B,
-    K.Comma, K.Period, K.Semicolon, K.Slash, K.Quote, K['1'], K['9'], K['0'],
-    K.BracketLeft, K.BracketRight, K.Space, K.Backspace, K.Enter, K.Tab,
-    K.ArrowLeft, K.Escape, 0
+
+  const strokeFor = (ch, layout) => {
+    for (const name of Object.keys(K)) {
+      for (const shiftKey of [false, true]) {
+        if (keymap.keyToChar(K[name], layout, shiftKey, false) === ch) {
+          return { keycode: K[name], shiftKey };
+        }
+      }
+    }
+    return null;
+  };
+  const wordStrokes = (word, layout) => {
+    const out = [];
+    for (const ch of word) {
+      const s = strokeFor(ch, layout);
+      if (!s) return null;
+      out.push(s);
+    }
+    return out;
+  };
+
+  // Words typed on the WRONG layout — the mistake the engine exists for.
+  const mistakes = [];
+  for (const w of ['שלום', 'תודה', 'בבקשה', 'שנינו', 'מסעדה', 'ארכיון']) {
+    mistakes.push({ strokes: wordStrokes(w, 'he'), layout: 'en' });
+  }
+  for (const w of ['hello', 'kubernetes', 'question', 'iraq', 'meticulous']) {
+    mistakes.push({ strokes: wordStrokes(w, 'en'), layout: 'he' });
+  }
+  assert.ok(mistakes.every((m) => m.strokes), 'every fuzz word must be typable');
+
+  const noise = [
+    K.Space, K.Backspace, K.Enter, K.Tab, K.ArrowLeft, K.Escape, 0,
+    K.Comma, K.Period, K.Semicolon, K.Slash, K.Quote,
+    K['1'], K['9'], K['0'], K.BracketLeft, K.BracketRight,
+    K.X, K.Z, K.J, K.V, K.G
   ];
-  // Deterministic PRNG so a failure is reproducible.
-  let seed = 20260813;
+
+  let seed = 20260813; // deterministic, so a failure is reproducible
   const rnd = (n) => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     return seed % n;
   };
 
-  for (let round = 0; round < 40; round++) {
+  const violations = [];
+  let corrections = 0;
+  for (let round = 0; round < 60; round++) {
     const native = makeFakeNative({ layout: round % 2 ? 'he' : 'en' });
     const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
-    let modelBefore = '';
-    engine.on('corrected', () => {});
     const origApply = engine._applyFix.bind(engine);
     engine._applyFix = (fix) => {
-      // What we are about to erase must be exactly the tail of the buffer we
-      // believe is on screen, starting where we say it starts.
-      assert.strictEqual(
-        modelBefore.slice(fix.runStart, fix.runStart + fix.runOriginal.length),
-        fix.runOriginal,
-        `round ${round}: run to erase does not match the model`
-      );
-      assert.ok(fix.runStart >= 0, `round ${round}: negative runStart`);
+      corrections++;
+      // _applyFix has not rewritten the buffer yet, so this is the live model
+      // exactly as the decision was made against it.
+      const model = engine.buffer;
+      const slice = model.slice(fix.runStart, fix.runStart + fix.runOriginal.length);
+      if (slice !== fix.runOriginal) {
+        violations.push(`round ${round}: erasing ${JSON.stringify(fix.runOriginal)} but the model holds ${JSON.stringify(slice)} at ${fix.runStart} (model ${JSON.stringify(model)})`);
+      }
+      if (fix.runStart < 0 || fix.runStart + fix.runOriginal.length > model.length) {
+        violations.push(`round ${round}: run [${fix.runStart}, +${fix.runOriginal.length}) is outside the model of length ${model.length}`);
+      }
       return origApply(fix);
     };
 
-    for (let i = 0; i < 300; i++) {
-      modelBefore = engine.buffer;
-      const keycode = pool[rnd(pool.length)];
-      assert.doesNotThrow(() => {
-        engine._onKeydown({
-          keycode,
-          shiftKey: rnd(4) === 0,
-          ctrlKey: rnd(20) === 0,
-          altKey: false,
-          metaKey: false,
-          time: Date.now()
-        });
-      }, `round ${round}, step ${i}, keycode ${keycode}`);
-      assert.ok(engine.buffer.length <= 2001, 'buffer must stay bounded');
+    const press = (keycode, shiftKey) => {
+      engine._onKeydown({
+        keycode, shiftKey: !!shiftKey, ctrlKey: false, altKey: false,
+        metaKey: false, time: Date.now()
+      });
+      if (engine.buffer.length > 2001) violations.push(`round ${round}: buffer grew to ${engine.buffer.length}`);
+    };
+
+    for (let i = 0; i < 120; i++) {
+      if (rnd(3) === 0) {
+        const m = mistakes[rnd(mistakes.length)];
+        native.setForegroundLayout(m.layout);
+        for (const st of m.strokes) press(st.keycode, st.shiftKey);
+      } else {
+        press(noise[rnd(noise.length)], rnd(4) === 0);
+      }
     }
-    assert.doesNotThrow(() => engine.revertLastFix());
+    assert.doesNotThrow(() => engine.revertLastFix(), `round ${round}: revert threw`);
   }
+
+  assert.deepStrictEqual(violations, [], 'model/screen invariant broken');
+  // If this ever hits zero the assertions above quietly stopped running.
+  assert.ok(corrections >= 30, `fuzz only produced ${corrections} corrections`);
 });
 
 test('engine: an instant trigger is never fired from Object.prototype', () => {
@@ -1383,4 +1467,100 @@ test('engine: typing an instant word straight through a correction still convert
 
   assert.strictEqual(native.calls.typed, 'Hello', 'the instant word converts once the screen settles');
   assert.strictEqual(engine.buffer, 'שלום Hello');
+});
+
+test('instant-words: no trigger is how a word of the OTHER language begins', () => {
+  // Rule 3 stops an instant fire inside a longer word of the same language;
+  // this is the other half. The trigger for שמעון is "angui" — which is how
+  // "anguish" starts, so somebody typing that word in plain English would have
+  // watched it become שמעון five letters in. Hebrew prefixed forms count too,
+  // because a prefix letter sits exactly where a trigger is allowed to start.
+  const inst = require('../src/engine/instant-words');
+  const starts = (words) => {
+    const m = new Map();
+    for (const w of words) {
+      for (let i = inst.INSTANT_MIN_LEN; i < w.length; i++) {
+        if (!m.has(w.slice(0, i))) m.set(w.slice(0, i), w);
+      }
+    }
+    return m;
+  };
+  const hePrefixed = [];
+  for (const w of dict.FULL_HE) for (const p of dict.HE_PREFIXES) hePrefixed.push(p + w);
+  const enStarts = starts(dict.FULL_EN);
+  const heStarts = starts(dict.FULL_HE.concat(hePrefixed));
+  for (const [trigger, [word]] of Object.entries(inst.INSTANT)) {
+    const inside = /[א-ת]/.test(word)
+      ? enStarts.get(trigger.toLowerCase())
+      : heStarts.get(trigger);
+    assert.ok(!inside, `typing "${inside}" would fire "${trigger}" → ${word}`);
+  }
+});
+
+test('engine: an instant fire never reaches back into a previous correction', () => {
+  // An instant fix leaves no trailing space, so the next letter sits flush
+  // against its output. A trigger starting at that output's own boundary would
+  // swallow the corrected text and flip it straight back.
+  const K = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [K.H, K.E, K.L, K.L, K.O]) pressKey(engine, k); // → "Hello", layout 'en'
+  assert.strictEqual(native.calls.typed, 'Hello');
+  for (let i = 0; i < 5; i++) pressKey(engine, K.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+  native.calls.typed = '';
+  native.calls.backspaces = 0;
+
+  // Keep typing with no space at all.
+  for (const k of [K.S, K.D, K.F, K.G, K.H, K.J]) pressKey(engine, k);
+  assert.ok(engine.buffer.startsWith('Hello'), 'the correction stays intact');
+  assert.strictEqual(native.calls.backspaces, 0, 'nothing re-erased the corrected word');
+});
+
+test('engine: a bracket does not break the deletion / self-correction signal', () => {
+  const K = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  const misses = [];
+  engine.on('missed-correction', (m) => misses.push(m));
+
+  pressKey(engine, K['9'], { shiftKey: true }); // "("
+  for (const k of [K.X, K.K, K.C, K.D]) pressKey(engine, k);
+  for (let i = 0; i < 4; i++) pressKey(engine, K.Backspace);
+  native.setForegroundLayout('he');
+  for (const k of [K.X, K.K, K.C, K.D]) pressKey(engine, k);
+  pressKey(engine, K.Space);
+  assert.strictEqual(misses.length, 1, 'the bracket must not hide the erased word');
+  assert.strictEqual(misses[0].typed, 'xkcd');
+});
+
+test('engine: the instant clamp holds even if the word lists ever allow the overlap', () => {
+  // Today no instant word is a prefix of another trigger, so this clamp never
+  // fires in practice — it is defence in depth for the day the generated lists
+  // change. Drive the state directly so the guard itself stays covered: a fix
+  // is on record, and a trigger match is offered that starts inside it.
+  const K = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [K.H, K.E, K.L, K.L, K.O]) pressKey(engine, k); // → "Hello"
+  assert.strictEqual(engine.lastFix.runStart, 0);
+  assert.strictEqual(engine.lastFix.converted, 'Hello');
+  for (let i = 0; i < 5; i++) pressKey(engine, K.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+
+  // Pretend a trigger exists that begins where the corrected text begins.
+  const inst = require('../src/engine/instant-words');
+  const real = inst.lookupInstant;
+  inst.lookupInstant = (typed) => (typed === 'Hellox' ? { word: 'זזזזזז', direction: 'en2he' } : real(typed));
+  try {
+    native.calls.typed = '';
+    native.calls.backspaces = 0;
+    pressKey(engine, K.X); // buffer becomes "Hellox"
+    assert.strictEqual(native.calls.typed, '', 'must not swallow the previous correction');
+    assert.strictEqual(engine.buffer, 'Hellox');
+  } finally {
+    inst.lookupInstant = real;
+  }
 });

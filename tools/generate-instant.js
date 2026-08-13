@@ -34,6 +34,14 @@
 //  5. COMMON. Drawn from the base dictionaries, the frequency-ranked head of
 //     the generated lists, and the curated additions — not the long tail,
 //     where corpus junk lives.
+//
+//  6. NOT THE START OF A WORD OF THE OTHER LANGUAGE. Rule 3 stops us firing
+//     inside a longer word of the SAME language; this stops us firing inside a
+//     correctly-typed word of the other one. The trigger for שמעון is "angui",
+//     which is how "anguish" begins — so somebody typing "anguish" in plain
+//     English would have watched it turn into שמעון five letters in. Hebrew
+//     prefixed forms count too, since a prefix letter sits at the boundary
+//     where the trigger has to start.
 // =============================================================================
 'use strict';
 
@@ -108,6 +116,13 @@ function main() {
   const enByLen = bucketByLen(enAll);
   const hePrefixes = buildPrefixSet(heAll);
   const enPrefixes = buildPrefixSet(enAll);
+  // Rule 6. For Hebrew, also index the legitimate prefixed forms (ובלכשמה +
+  // word): those begin at a word boundary too, which is exactly where a
+  // trigger is allowed to start.
+  const hePrefixed = [];
+  for (const w of heAll) for (const p of dict.HE_PREFIXES) hePrefixed.push(p + w);
+  const heWordStarts = buildPrefixSet(heAll.concat(hePrefixed));
+  const enWordStarts = enPrefixes;
 
   const heCommon = dict.BASE_HE.concat(EXTRA.EXTRA_HE.slice(0, FREQ_HEAD), CURATED.CURATED_HE);
   const enCommon = dict.BASE_EN.concat(EXTRA.EXTRA_EN.slice(0, FREQ_HEAD), CURATED.CURATED_EN);
@@ -155,6 +170,11 @@ function main() {
       if (near) { rej('near-collision'); continue; }
 
       // Two different words must never want the same trigger.
+      // Rule 6: the trigger must not be how a word of the other language
+      // begins, or typing that word normally fires a conversion mid-word.
+      const otherStarts = isHe ? enWordStarts : heWordStarts;
+      if (otherStarts.has(probe)) { rej('prefix-of-other-language-word'); continue; }
+
       if (out.has(typed)) { rej('ambiguous-trigger'); continue; }
       out.set(typed, { word, direction });
     }

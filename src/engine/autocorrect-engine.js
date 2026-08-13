@@ -904,7 +904,14 @@ class AutocorrectEngine extends EventEmitter {
       }
     }
     const runOriginal = buf.slice(runStart);
-    const trailMatch = runOriginal.match(TRAIL_RE);
+    // Whitespace only — deliberately NOT the boundary marks. Those stay inside
+    // the converted core so convertFullText handles them exactly as the
+    // browser extension does: ? ! " pass through untouched, while ( ) [ ] are
+    // MIRRORED, because the Hebrew layout swaps those keys for RTL and a
+    // logical ")" is what renders as an opening bracket in Hebrew text.
+    // Carrying them through verbatim instead would have quietly produced the
+    // wrong bracket on every parenthesised Hebrew correction.
+    const trailMatch = runOriginal.match(/\s+$/);
     const runTrail = trailMatch ? trailMatch[0] : '';
     const runCore = runTrail ? runOriginal.slice(0, -runTrail.length) : runOriginal;
     const runConverted = convertFullText(runCore, decision.direction);
@@ -952,6 +959,11 @@ class AutocorrectEngine extends EventEmitter {
       // At index 0 after an in-place resume we cannot see the left edge at
       // all, and this path has no boundary to fall back on.
       if (start === 0 && this._coldResume) continue;
+      // Never reach back into text we already corrected. An instant fix leaves
+      // no trailing space, so the very next letter sits flush against its
+      // output — and a trigger starting at that output's own boundary would
+      // swallow it and flip it back. evaluate() has the same clamp.
+      if (this.lastFix && start < this.lastFix.runStart + this.lastFix.converted.length) continue;
       const typed = buf.slice(start);
       const hit = instant.lookupInstant(typed);
       if (!hit) continue;

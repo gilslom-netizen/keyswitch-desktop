@@ -129,7 +129,6 @@ const INSTANT = Object.assign(Object.create(null), {
   "anavu": ["שמשהו",0],
   "anbxv": ["שמנסה",0],
   "angbu": ["שמענו",0],
-  "angui": ["שמעון",0],
   "anguko": ["שמעולם",0],
   "anhavu": ["שמישהו",0],
   "anhho": ["שמיים",0],
