@@ -676,15 +676,23 @@ test('engine: common Hebrew words needing BOTH punctuation-typed letters are cor
   // undetected, and for a few (תשומת = ",aun,") a single edge hit a shorter
   // word, which would have erased the word and stranded the leading comma.
   const keymapK = keymap.UiohookKey;
+  const inst = require('../src/engine/instant-words');
   const CH = { ',': keymapK.Comma, '.': keymapK.Period, ';': keymapK.Semicolon };
   for (const [gibberish, expected] of [[',uxp,', 'תוספת'], [',ufbh,', 'תוכנית'],
     [',nkh.', 'תמליץ'], [',mr;', 'תצרף'], [',aun,', 'תשומת']]) {
     const native = makeFakeNative({ layout: 'en' });
     const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
     for (const ch of gibberish) pressKey(engine, CH[ch] || keymapK[ch.toUpperCase()]);
-    pressKey(engine, keymapK.Space);
+    // Several of these are now instant words, so they convert on their last
+    // keystroke rather than waiting for the space. Either route must produce
+    // the same word and erase exactly the gibberish that was typed.
+    const wasInstant = !!inst.lookupInstant(gibberish);
+    assert.strictEqual(!!native.calls.typed, wasInstant,
+      `${gibberish}: converted before the boundary iff it is an instant word`);
+    if (!wasInstant) pressKey(engine, keymapK.Space);
     assert.strictEqual(native.calls.typed.trim(), expected, `${gibberish} must become ${expected}`);
-    assert.strictEqual(native.calls.backspaces, gibberish.length + 1, `${gibberish}: whole word erased`);
+    assert.strictEqual(native.calls.backspaces, gibberish.length + (wasInstant ? 0 : 1),
+      `${gibberish}: exactly the typed word is erased`);
   }
 });
 
@@ -1191,27 +1199,101 @@ test('wordlists-curated: curated words are actually detected as layout mistakes'
 // ---------------------------------------------------------------------------
 // instant conversion (no space needed) — src/engine/instant-words.js
 // ---------------------------------------------------------------------------
-test('instant-words: every trigger is letters only, so punctuation can never fire one', () => {
+test('instant-words: a trigger holds only letters and the marks a flip produces', () => {
+  // ת ץ ף come back as , . ; and q w come back as / ' — those five marks are
+  // legitimate inside a trigger. Anything else means the flip produced
+  // something we did not model, and it must never become a trigger.
   const inst = require('../src/engine/instant-words');
   for (const [typed, [word]] of Object.entries(inst.INSTANT)) {
     const heWord = /[א-ת]/.test(word);
-    // A Hebrew word is typed with Latin keys and vice versa.
-    const re = heWord ? /^[a-z]+$/ : /^[א-ת]+$/;
-    assert.ok(re.test(typed), `trigger "${typed}" (${word}) is not letters only`);
+    const re = heWord ? /^[a-z,./;']+$/ : /^[א-ת,./;']+$/;
+    assert.ok(re.test(typed), `trigger "${typed}" (${word}) holds an unexpected character`);
   }
 });
 
-test('instant-words: no trigger contains a punctuation-typed letter', () => {
-  // ת ץ ף are typed with , . ; and q w are typed with / ' — a word containing
-  // one produces a trigger with real punctuation in it, which ordinary text is
-  // full of. Those words wait for a boundary like everything else.
+test('instant-words: no trigger reads as ordinary words and punctuation', () => {
+  // Triggers ARE allowed to carry punctuation — ",,jhkh" is תתחילי and nobody
+  // types that by accident. What is fatal is punctuation with real words
+  // around it: "hello," would fire on anyone typing "hello" and a comma. So
+  // every letter-run between the marks has to be gibberish in the other
+  // language: not a word, not one edit from one, and not how one begins.
   const inst = require('../src/engine/instant-words');
-  for (const [, [word]] of Object.entries(inst.INSTANT)) {
-    if (/[א-ת]/.test(word)) assert.ok(!/[תץף]/.test(word), `Hebrew instant word "${word}" has ת/ץ/ף`);
-    else assert.ok(!/[qw]/.test(word), `English instant word "${word}" has q/w`);
+  const enSet = new Set(dict.FULL_EN);
+  const heSet = new Set(dict.FULL_HE);
+  const startsOf = (words, min) => {
+    const out = new Set();
+    for (const w of words) for (let i = min; i < w.length; i++) out.add(w.slice(0, i));
+    return out;
+  };
+  const hePrefixed = [];
+  for (const w of dict.FULL_HE) for (const p of dict.HE_PREFIXES) hePrefixed.push(p + w);
+  const enStarts = startsOf(dict.FULL_EN, 3);
+  const heStarts = startsOf(dict.FULL_HE.concat(hePrefixed), 3);
+  const bucket = (words) => {
+    const m = new Map();
+    for (const w of words) {
+      if (!m.has(w.length)) m.set(w.length, []);
+      m.get(w.length).push(w);
+    }
+    return m;
+  };
+  const enByLen = bucket(dict.FULL_EN);
+  const heByLen = bucket(dict.FULL_HE);
+  const withinOne = (a, b) => {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    if (a.length === b.length) {
+      let d = 0;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++d > 1) return false;
+      return true;
+    }
+    const sh = a.length < b.length ? a : b;
+    const lo = a.length < b.length ? b : a;
+    let i = 0, j = 0, skipped = false;
+    while (i < sh.length && j < lo.length) {
+      if (sh[i] === lo[j]) { i++; j++; continue; }
+      if (skipped) return false;
+      skipped = true; j++;
+    }
+    return true;
+  };
+
+  let withPunct = 0;
+  for (const [typed, [word]] of Object.entries(inst.INSTANT)) {
+    const heWord = /[א-ת]/.test(word);
+    const probe = heWord ? typed.toLowerCase() : typed;
+    if (/[,./;']/.test(probe)) withPunct++;
+    const exact = heWord ? enSet : heSet;
+    const byLen = heWord ? enByLen : heByLen;
+    const starts = heWord ? enStarts : heStarts;
+    for (const run of probe.split(/[,./;']/)) {
+      if (run.length >= 2) {
+        assert.ok(!exact.has(run), `trigger "${typed}" (${word}): run "${run}" is a word`);
+        for (const len of [run.length - 1, run.length, run.length + 1]) {
+          for (const w of byLen.get(len) || []) {
+            assert.ok(!withinOne(run, w), `trigger "${typed}": run "${run}" is one edit from "${w}"`);
+          }
+        }
+      }
+      if (run.length >= 3) {
+        assert.ok(!starts.has(run), `trigger "${typed}" (${word}): run "${run}" starts a word`);
+      }
+    }
   }
+  assert.ok(withPunct >= 500,
+    `only ${withPunct} triggers carry punctuation — the rule stopped being exercised`);
 });
 
+test('instant-words: every trigger is reachable by the engine', () => {
+  // _checkInstant only looks after a word character or one of , . ; / — a
+  // trigger ending in anything else would sit in the table permanently dead.
+  const inst = require('../src/engine/instant-words');
+  const isWordChar = (c) => /[A-Za-z֐-׿0-9']/.test(c);
+  for (const typed of Object.keys(inst.INSTANT)) {
+    const last = typed[typed.length - 1];
+    assert.ok(isWordChar(last) || ',./;'.indexOf(last) >= 0,
+      `trigger "${typed}" ends in "${last}" and could never fire`);
+  }
+});
 test('instant-words: no trigger is a prefix of another trigger', () => {
   // The property that stops a fire in the middle of a longer word.
   const inst = require('../src/engine/instant-words');
@@ -1562,5 +1644,61 @@ test('engine: the instant clamp holds even if the word lists ever allow the over
     assert.strictEqual(engine.buffer, 'Hellox');
   } finally {
     inst.lookupInstant = real;
+  }
+});
+
+test('engine: a word ending in ת converts instantly on the comma key', () => {
+  // תקשורת is typed ",eaur," on the English layout — it both starts and ends
+  // with the comma key, because ת lives there. Before the punctuation rule was
+  // lifted these words could not be instant at all, and the engine only looked
+  // for a trigger after a letter, so they were unreachable twice over.
+  const K = keymap.UiohookKey;
+  const inst = require('../src/engine/instant-words');
+  assert.ok(inst.lookupInstant(',eaur,'), 'precondition: תקשורת is an instant word');
+
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  for (const k of [K.Comma, K.E, K.A, K.U, K.R, K.Comma]) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, 'תקשורת', 'converted on the final comma, no space');
+  assert.strictEqual(native.calls.backspaces, 6);
+  assert.deepStrictEqual(native.calls.layoutSet, ['he']);
+});
+
+test('engine: a word starting with ת converts instantly (תתחילי)', () => {
+  const K = keymap.UiohookKey;
+  const inst = require('../src/engine/instant-words');
+  assert.ok(inst.lookupInstant(',,jhkh'), 'precondition: תתחילי is an instant word');
+
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  for (const k of [K.Comma, K.Comma, K.J, K.H, K.K, K.H]) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, 'תתחילי');
+  assert.strictEqual(engine.buffer, 'תתחילי');
+});
+
+test('engine: an ordinary word followed by a comma is never mistaken for a trigger', () => {
+  // The hazard the lifted rule opened up, and the reason every letter-run has
+  // to be gibberish: "hello," must stay "hello,".
+  const K = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  for (const k of [K.H, K.E, K.L, K.L, K.O]) pressKey(engine, k);
+  pressKey(engine, K.Comma);
+  assert.strictEqual(native.calls.typed, '', 'ordinary English plus a comma must be left alone');
+  assert.strictEqual(engine.buffer, 'hello,');
+});
+
+test('engine: real English words followed by punctuation are all left alone', () => {
+  const K = keymap.UiohookKey;
+  const CH = { ',': K.Comma, '.': K.Period, ';': K.Semicolon };
+  const words = ['hello', 'thanks', 'please', 'sorry', 'question', 'because', 'system'];
+  for (const word of words) {
+    for (const mark of [',', '.', ';']) {
+      const native = makeFakeNative({ layout: 'en' });
+      const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+      for (const ch of word) pressKey(engine, K[ch.toUpperCase()]);
+      pressKey(engine, CH[mark]);
+      assert.strictEqual(native.calls.typed, '', `"${word}${mark}" must not be converted`);
+    }
   }
 });

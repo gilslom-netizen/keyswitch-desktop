@@ -938,7 +938,13 @@ class AutocorrectEngine extends EventEmitter {
   _checkInstant() {
     if (!this.enabled) return false;
     const buf = this.buffer;
-    if (!buf.length || !isWordChar(buf[buf.length - 1])) return false;
+    if (!buf.length) return false;
+    // A trigger can END in , . ; — those keys type ת ץ ף on the Hebrew layout,
+    // and Hebrew is full of words ending in them (תקשורת, תוכניות, תשלום). So
+    // the check has to run after one of those too, not only after a letter, or
+    // every such word would sit in the table permanently unreachable.
+    const last = buf[buf.length - 1];
+    if (!isWordChar(last) && PUNCT_EXT_CHARS.indexOf(last) < 0) return false;
 
     const now = Date.now();
     if (now < this.cooldownUntil) return false;

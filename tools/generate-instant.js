@@ -15,11 +15,19 @@
 //     cross-layout matches live, and they are also the ones a user is most
 //     likely to be part-way through typing.
 //
-//  2. NO PUNCTUATION-TYPED LETTERS. The keys , . ; type ת ץ ף on the Hebrew
-//     layout and / ' type q w — so a word containing those letters is typed as
-//     a string containing real punctuation, which appears constantly in
-//     ordinary text. Excluding them means the trigger string can never collide
-//     with someone simply typing a comma.
+//  2. NO TRIGGER THAT READS AS ORDINARY TEXT. The keys , . ; type ת ץ ף on the
+//     Hebrew layout and / ' type q w, so a word containing one of those letters
+//     is typed as a string containing real punctuation. That is fine in itself
+//     — ",,jhk" is תתחיל and nobody types it by accident — but it is fatal when
+//     the letters around the punctuation are themselves words: the trigger
+//     "hello," would fire on anyone typing "hello" and a comma.
+//
+//     So the trigger is split on its punctuation and every letter-run is
+//     examined. A run is disqualifying if it IS a word of the other language,
+//     is within one edit of one, or is how one BEGINS — the last case because
+//     ",under" would fire in the middle of ",understand". Runs that are plain
+//     gibberish, which is what the flip of a real word almost always looks
+//     like, are exactly what makes the trigger unmistakable.
 //
 //  3. NOT A PREFIX OF ANOTHER WORD. If the trigger for שלום also occurs while
 //     typing שלומי, we would fire in the middle of the longer word. Requiring
@@ -58,10 +66,15 @@ const MAX_LEN = 14;
 // instant fire is much worse than a missed one.
 const FREQ_HEAD = 8000;
 
-// Hebrew letters that live on punctuation keys, and English letters that live
-// on punctuation keys of the Hebrew layout. See rule 2.
-const HE_PUNCT_LETTERS = /[תץף]/;
-const EN_PUNCT_LETTERS = /[qw]/;
+// The punctuation a layout flip can legitimately produce: ת ץ ף come back as
+// , . ; and q w come back as / ' . Nothing else may ever appear in a trigger.
+const TRIGGER_PUNCT = ",./;'";
+const TRIGGER_PUNCT_RE = /[,./;']/g;
+// Letter-run thresholds for rule 2. Two letters is enough to be a real word
+// ("ok", "hi"); three before a run is long enough for "is this how a word
+// starts?" to mean anything.
+const RUN_WORD_MIN = 2;
+const RUN_PREFIX_MIN = 3;
 
 function withinOneEdit(a, b) {
   const la = a.length;
@@ -97,12 +110,29 @@ function bucketByLen(words) {
 
 // Rule 3, cheaply: build the set of all proper prefixes of every word in the
 // language, then a candidate is disqualified if it appears in it.
-function buildPrefixSet(words) {
+function buildPrefixSet(words, min = MIN_LEN) {
   const prefixes = new Set();
   for (const w of words) {
-    for (let i = MIN_LEN; i < w.length; i++) prefixes.add(w.slice(0, i));
+    for (let i = min; i < w.length; i++) prefixes.add(w.slice(0, i));
   }
   return prefixes;
+}
+
+// Rule 2. A trigger may carry punctuation, but only if the letters around it
+// could not plausibly be somebody typing ordinary words and punctuation.
+function unsafeRun(trigger, { exact, byLen, starts }) {
+  for (const run of trigger.split(TRIGGER_PUNCT_RE)) {
+    if (run.length >= RUN_WORD_MIN) {
+      if (exact.has(run)) return `run "${run}" is a word`;
+      for (const len of [run.length - 1, run.length, run.length + 1]) {
+        for (const w of byLen.get(len) || []) {
+          if (withinOneEdit(run, w)) return `run "${run}" is one edit from "${w}"`;
+        }
+      }
+    }
+    if (run.length >= RUN_PREFIX_MIN && starts.has(run)) return `run "${run}" starts a word`;
+  }
+  return null;
 }
 
 function main() {
@@ -123,6 +153,10 @@ function main() {
   for (const w of heAll) for (const p of dict.HE_PREFIXES) hePrefixed.push(p + w);
   const heWordStarts = buildPrefixSet(heAll.concat(hePrefixed));
   const enWordStarts = enPrefixes;
+  // Same idea but from RUN_PREFIX_MIN up, for testing the letter-runs INSIDE a
+  // trigger rather than the whole trigger.
+  const heRunStarts = buildPrefixSet(heAll.concat(hePrefixed), RUN_PREFIX_MIN);
+  const enRunStarts = buildPrefixSet(enAll, RUN_PREFIX_MIN);
 
   const heCommon = dict.BASE_HE.concat(EXTRA.EXTRA_HE.slice(0, FREQ_HEAD), CURATED.CURATED_HE);
   const enCommon = dict.BASE_EN.concat(EXTRA.EXTRA_EN.slice(0, FREQ_HEAD), CURATED.CURATED_EN);
@@ -134,7 +168,6 @@ function main() {
     const seen = new Set();
     const isHe = lang === 'he';
     const shape = isHe ? /^[א-ת]+$/ : /^[a-z]+$/;
-    const punct = isHe ? HE_PUNCT_LETTERS : EN_PUNCT_LETTERS;
     const ownPrefixes = isHe ? hePrefixes : enPrefixes;
     const otherSet = isHe ? enSet : heSet;
     const otherByLen = isHe ? enByLen : heByLen;
@@ -148,30 +181,46 @@ function main() {
 
       if (word.length < MIN_LEN || word.length > MAX_LEN) { rej('length'); continue; }
       if (!shape.test(word)) { rej('shape'); continue; }
-      if (punct.test(word)) { rej('punct-letter'); continue; }
       if (ownPrefixes.has(word)) { rej('prefix-of-another-word'); continue; }
 
       // What the user physically types when this word is written on the wrong
       // layout — the string we watch for.
       const typed = dict.swapLayout(word, isHe ? 'he2en' : 'en2he');
       const probe = isHe ? typed.toLowerCase() : typed;
-      // Rules 2 guarantees this, but assert it: the trigger must be letters
-      // only, or it could be tripped by ordinary punctuation.
-      if (!(isHe ? /^[a-z]+$/ : /^[א-ת]+$/).test(probe)) { rej('trigger-not-letters'); continue; }
-      if (otherSet.has(probe)) { rej('exact-collision'); continue; }
+      // A trigger may only ever contain letters of the other script plus the
+      // five marks a layout flip can produce. Anything else means the flip
+      // produced something we did not model, and it must not become a trigger.
+      const allowed = isHe ? /^[a-z,./;']+$/ : /^[א-ת,./;']+$/;
+      if (!allowed.test(probe)) { rej('trigger-unexpected-chars'); continue; }
 
-      let near = false;
-      for (const len of [probe.length - 1, probe.length, probe.length + 1]) {
-        for (const w of otherByLen.get(len) || []) {
-          if (withinOneEdit(probe, w)) { near = true; break; }
+      const runIndex = isHe
+        ? { exact: enSet, byLen: enByLen, starts: enRunStarts }
+        : { exact: heSet, byLen: heByLen, starts: heRunStarts };
+
+      if (TRIGGER_PUNCT_RE.test(probe)) {
+        TRIGGER_PUNCT_RE.lastIndex = 0; // the regex is /g — reset before reuse
+        // Rule 2: the punctuation is fine, the letters around it may not be.
+        const why = unsafeRun(probe, runIndex);
+        if (why) { rej('reads-as-ordinary-text'); continue; }
+      } else {
+        TRIGGER_PUNCT_RE.lastIndex = 0;
+        if (otherSet.has(probe)) { rej('exact-collision'); continue; }
+        let near = false;
+        for (const len of [probe.length - 1, probe.length, probe.length + 1]) {
+          for (const w of otherByLen.get(len) || []) {
+            if (withinOneEdit(probe, w)) { near = true; break; }
+          }
+          if (near) break;
         }
-        if (near) break;
+        if (near) { rej('near-collision'); continue; }
       }
-      if (near) { rej('near-collision'); continue; }
 
       // Two different words must never want the same trigger.
       // Rule 6: the trigger must not be how a word of the other language
       // begins, or typing that word normally fires a conversion mid-word.
+      // Rule 6 tests the whole trigger against real word beginnings. A trigger
+      // carrying punctuation can never be one (words hold no punctuation), so
+      // for those the equivalent check already ran per letter-run in rule 2.
       const otherStarts = isHe ? enWordStarts : heWordStarts;
       if (otherStarts.has(probe)) { rej('prefix-of-other-language-word'); continue; }
 
