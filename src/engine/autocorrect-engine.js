@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const { convertFullText } = require('./shared_logic');
 const dict = require('./dictionaries');
 const keymap = require('./keymap');
+const instant = require('./instant-words');
 
 // Rejected words are tracked so the engine stops re-suggesting the same
 // false-positive, but the word itself may be sensitive (it's arbitrary text
@@ -138,6 +139,24 @@ const isBoundaryChar = (c) => c != null && !isWordChar(c);
 // there for why that also guards against misreading ordinary punctuation
 // ("wait," / "nice.") as part of the word.
 const PUNCT_EXT_CHARS = ',./;';
+
+// Characters that CLOSE a word as firmly as a space does, so a correction
+// fires the moment one is typed. "fi?" is כן? — waiting for a space there
+// means waiting forever, because the next thing the user presses is Enter and
+// the message is gone.
+//
+// All seven are safe to treat this way precisely because they are NOT letters
+// on either layout: each key produces a bracket/mark in both Hebrew and
+// English (the pairs ( ) and [ ] swap sides between layouts, but a paren is
+// still a paren). That is exactly what separates them from , . ; / — those
+// DO type letters on the opposite layout (ת ץ ף and q), which is why they
+// stay out of this set and are handled as part of the word instead.
+const BOUNDARY_PUNCT = '?!"()[]';
+// Trailing run of whitespace and/or boundary marks — the tail that is carried
+// through a correction verbatim rather than converted.
+const TRAIL_RE = /[\s?!"()[\]]+$/;
+// The first observed word boundary of any kind (see the cold-resume seal).
+const ANY_BOUNDARY_RE = /[\s?!"()[\]]/;
 
 // Where should the re-converted block start? Identical semantics to the
 // extension's computeRunStart: never re-flip a word the user already typed
@@ -661,6 +680,22 @@ class AutocorrectEngine extends EventEmitter {
     const ch = keymap.keyToChar(e.keycode, layout, !!e.shiftKey, caps);
     if (ch == null) return;
     this._appendChar(ch);
+
+    // ? ! " ( ) [ ] end a word, so evaluate right here rather than waiting for
+    // a space that may never come — in a chat, "fi?" is followed by Enter and
+    // the message is already sent. Same lag gate as the space path: processing
+    // this late means keys we haven't been handed yet may already be on screen.
+    if (BOUNDARY_PUNCT.indexOf(ch) >= 0) {
+      if (lag <= MAX_EVENT_LAG_MS) {
+        try { this.evaluate(); } catch (err) { console.error('[KeySwitch] evaluate failed:', err); }
+      }
+      return;
+    }
+
+    // Some words don't need a boundary at all — see _checkInstant.
+    if (lag <= MAX_EVENT_LAG_MS) {
+      try { this._checkInstant(); } catch (err) { console.error('[KeySwitch] instant check failed:', err); }
+    }
   }
 
   _appendChar(ch) {
@@ -699,7 +734,7 @@ class AutocorrectEngine extends EventEmitter {
     const now = Date.now();
 
     const buf = this.buffer;
-    const rawEnd = buf.replace(/\s+$/, '').length;
+    const rawEnd = buf.replace(TRAIL_RE, '').length;
     if (rawEnd === 0) return;
 
     // A single ',' '.' ';' '/' glued to the word may be the final/initial
@@ -861,7 +896,7 @@ class AutocorrectEngine extends EventEmitter {
     // OBSERVED boundary; everything to its left is the unknown-context
     // fragment and stays untouched for the life of the run.
     if (this._coldResume) {
-      const sp = buf.search(/\s/);
+      const sp = buf.search(ANY_BOUNDARY_RE);
       if (sp >= 0) {
         let cf = sp + 1;
         while (cf < wordEnd && /\s/.test(buf[cf])) cf++;
@@ -869,13 +904,75 @@ class AutocorrectEngine extends EventEmitter {
       }
     }
     const runOriginal = buf.slice(runStart);
-    const trailMatch = runOriginal.match(/\s+$/);
+    const trailMatch = runOriginal.match(TRAIL_RE);
     const runTrail = trailMatch ? trailMatch[0] : '';
     const runCore = runTrail ? runOriginal.slice(0, -runTrail.length) : runOriginal;
     const runConverted = convertFullText(runCore, decision.direction);
     if (!runCore || runConverted === runCore) return;
 
     this._applyFix({ runStart, runOriginal, runCore, runTrail, runConverted, decision, word, capsOn });
+  }
+
+  // Convert on the LAST LETTER, with no boundary needed.
+  //
+  // Normally a correction waits for a space, because until the user stops
+  // typing a word there is no way to know it is finished. But for a word whose
+  // wrong-layout form could not plausibly be anything else, waiting is pure
+  // cost: in a chat the next key after the word is Enter, and the message is
+  // gone before a space ever arrives. src/engine/instant-words.js holds the
+  // words that earned this — long, typed with letter keys only, not a prefix
+  // of any other word in their language, and neither a word nor a near-word of
+  // the other language (see tools/generate-instant.js for why each rule).
+  //
+  // The trigger must still begin at an OBSERVED boundary. Firing on a suffix
+  // of something already on screen is the תיעוד→תיעUS hazard, and here there
+  // is no trailing space to prove the word ended, so the left edge has to be
+  // something we actually watched the user type.
+  _checkInstant() {
+    if (!this.enabled) return false;
+    const buf = this.buffer;
+    if (!buf.length || !isWordChar(buf[buf.length - 1])) return false;
+
+    const now = Date.now();
+    if (now < this.cooldownUntil) return false;
+    if (this.hardOff && this.hardOff.windowId === this.windowId && now < this.hardOff.until) return false;
+
+    // NOTE: appStance() and _isSuppressed() are deliberately checked only AFTER
+    // a trigger matches. This runs on every single letter the user types, and
+    // both are expensive — appStance reaches Win32 (OpenProcess +
+    // QueryFullProcessImageName) and _isSuppressed hashes the word. Paying
+    // either per keystroke would add exactly the kind of main-process lag the
+    // engine has to gate against elsewhere. A match is rare; the gates run then.
+    const max = Math.min(instant.INSTANT_MAX_LEN, buf.length);
+    for (let len = max; len >= instant.INSTANT_MIN_LEN; len--) {
+      const start = buf.length - len;
+      // Longest match wins, so a word that merely ends with a shorter trigger
+      // converts as itself.
+      if (start > 0 && !ANY_BOUNDARY_RE.test(buf[start - 1])) continue;
+      // At index 0 after an in-place resume we cannot see the left edge at
+      // all, and this path has no boundary to fall back on.
+      if (start === 0 && this._coldResume) continue;
+      const typed = buf.slice(start);
+      const hit = instant.lookupInstant(typed);
+      if (!hit) continue;
+      if (this._isSuppressed(typed)) { this._decline('suppressed', typed); continue; }
+      if (this.appStance && this.appStance() === 'quiet') { this._decline('app-quiet', typed); return false; }
+
+      const converted = convertFullText(typed, hit.direction);
+      if (!converted || converted === typed) continue;
+      this._applyFix({
+        runStart: start,
+        runOriginal: typed,
+        runCore: typed,
+        runTrail: '',
+        runConverted: converted,
+        decision: { direction: hit.direction },
+        word: typed,
+        capsOn: this._effectiveCaps()
+      });
+      return true;
+    }
+    return false;
   }
 
   // Did the user just retype, by hand, something we should have converted for
@@ -959,7 +1056,7 @@ class AutocorrectEngine extends EventEmitter {
   // when the batch has fully echoed back and disarms on the spot. Until then,
   // any physical key that arrives raced AHEAD of the batch (hook order is
   // screen order) and is collected for the repair in _completeInjectGuard.
-  _armInjectGuard({ preText, typed, targetLayout, trackFix, evalAfter }) {
+  _armInjectGuard({ preText, typed, targetLayout, trackFix, evalAfter, strayEnd }) {
     const until = Date.now() + INJECT_GUARD_MS;
     this.ignoreUntil = until; // also blocks the mouse path while echoes are pending
     this._injectGuard = {
@@ -973,6 +1070,7 @@ class AutocorrectEngine extends EventEmitter {
       targetLayout: targetLayout || null,
       trackFix: !!trackFix,
       evalAfter: !!evalAfter,
+      strayEnd: !!strayEnd,
       strays: [],
       poisoned: false
     };
@@ -1005,6 +1103,12 @@ class AutocorrectEngine extends EventEmitter {
       // typing straight through one correction quietly disables the next one.
       if (g.evalAfter) {
         try { this.evaluate(); } catch (err) { console.error('[KeySwitch] evaluate failed:', err); }
+      } else if (g.strayEnd) {
+        // The raced keys stopped mid-word, so there is nothing for evaluate()
+        // to judge — but an instant word needs no boundary, and one may have
+        // been completed by those very keystrokes. Without this, typing an
+        // instant word straight through a correction silently loses it.
+        try { this._checkInstant(); } catch (err) { console.error('[KeySwitch] instant check failed:', err); }
       }
       return;
     }
@@ -1041,7 +1145,8 @@ class AutocorrectEngine extends EventEmitter {
       typed,
       targetLayout: g.targetLayout,
       trackFix: g.trackFix,
-      evalAfter: g.evalAfter || /\s$/.test(strayText)
+      evalAfter: g.evalAfter || /\s$/.test(strayText),
+      strayEnd: true
     });
     const injected = this.native.replaceText(preText.length, typed);
     if (injected === false) {

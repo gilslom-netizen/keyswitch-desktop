@@ -104,8 +104,14 @@ const EN_PRIMARY_ADD_EN = ['low', 'ten', 'pen', 'free', 'less', 'sum', 'sit', 'f
 // dictionaries. Regenerate with: node tools/generate-wordlists.js
 // ---------------------------------------------------------------------------
 const EXTRA = require('./wordlists-extra');
-const FULL_EN = BASE_EN.concat(EXTRA.EXTRA_EN);
-const FULL_HE = BASE_HE.concat(EXTRA.EXTRA_HE);
+// Hand-curated additions (names, modern vocabulary, inflected forms the
+// subtitle corpus under-represents), verified by tools/curate-wordlists.js
+// against a STRICTER bar than the generated lists: their layout-flip must also
+// not be within one edit of a real word of the other language, so a typo in
+// ordinary text can never be "corrected" into one of them.
+const CURATED = require('./wordlists-curated');
+const FULL_EN = BASE_EN.concat(EXTRA.EXTRA_EN, CURATED.CURATED_EN);
+const FULL_HE = BASE_HE.concat(EXTRA.EXTRA_HE, CURATED.CURATED_HE);
 
 var COMMON_EN = new Set(FULL_EN);
 var COMMON_HE = new Set(FULL_HE);

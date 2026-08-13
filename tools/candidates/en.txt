@@ -1,0 +1,235 @@
+# English candidate words for tools/curate-wordlists.js
+# Whitespace-separated; '#' starts a comment. Every word is verified by the
+# tool before it ships — see the tool header for the three safety rules.
+
+# --- technology -----------------------------------------------------------
+server client database query index schema migration deployment container cluster
+kubernetes docker pipeline repository commit branch merge rebase conflict compiler
+interpreter runtime framework library package dependency module namespace closure
+callback promise async await thread daemon socket protocol payload header cookie
+session token refresh cache buffer stack heap pointer reference collector debugger
+breakpoint profiler benchmark latency throughput bandwidth firewall proxy router
+gateway subnet encryption decryption hashing signature certificate authentication
+authorization permission credential vulnerability exploit patch firmware driver kernel
+partition filesystem directory extension archive compression backup restore snapshot
+replica failover redundancy scalability availability monitoring logging alerting
+dashboard metric telemetry endpoint webhook throttle batch queue worker scheduler
+frontend backend fullstack responsive viewport render component template binding
+validation sanitize serialize deserialize encoding decoding timestamp locale
+keyboard layout monitor laptop desktop tablet browser download upload bookmark
+password username firewall antivirus malware phishing spyware ransomware breach
+algorithm iteration recursion complexity optimization refactor lint format syntax
+semantic runtime compile execute deploy rollback release version changelog
+
+# --- business -------------------------------------------------------------
+invoice receipt budget forecast revenue expense profit margin quarterly annual
+shareholder stakeholder acquisition merger valuation portfolio investment dividend
+liability asset inventory logistics procurement vendor supplier contract negotiation
+proposal agreement compliance regulation audit governance strategy roadmap milestone
+deliverable onboarding retention churn conversion funnel campaign branding positioning
+segment demographic pricing discount refund warranty shipping invoice payroll salary
+recruitment interview candidate promotion resignation termination benefits pension
+insurance mortgage collateral installment overdraft transaction statement balance
+
+# --- home and everyday ----------------------------------------------------
+kitchen bedroom bathroom balcony corridor staircase elevator garage garden fence
+ceiling carpet curtain sofa armchair drawer mirror socket cable switch
+plate spoon fork knife bowl oven fridge freezer dishwasher kettle microwave
+towel sheet blanket pillow mattress plastic rubber metal wooden glass
+shirt trousers skirt dress socks shoes sandals coat sweater scarf gloves belt
+wallet glasses necklace bracelet earring jewelry umbrella backpack suitcase
+
+# --- food -----------------------------------------------------------------
+apple banana orange lemon watermelon melon grapes strawberry peach pear plum
+pomegranate tomato cucumber carrot onion garlic potato cabbage lettuce eggplant
+zucchini pumpkin mushroom bread cake cookie chocolate sugar vinegar flour
+cheese butter yogurt salmon burger pasta hummus falafel salad soup dessert
+breakfast lunch dinner snack recipe ingredient flavour seasoning
+
+# --- health ---------------------------------------------------------------
+clinic hospital laboratory medicine prescription vaccine surgery treatment fever
+cough allergy infection recovery patient therapy fitness workout nutrition dosage
+symptom diagnosis specialist appointment pharmacy bandage
+
+# --- education ------------------------------------------------------------
+university college kindergarten classroom exam grade certificate degree student
+lecturer research lecture assignment homework semester scholarship diploma tuition
+curriculum syllabus thesis dissertation seminar tutorial
+
+# --- transport and places -------------------------------------------------
+airplane train taxi bicycle scooter motorcycle truck harbour
+avenue square junction traffic parking bridge tunnel pavement roundabout crossing
+highway railway platform terminal departure arrival luggage passport boarding
+beach sand shell mountain valley stream desert forest branch
+canyon glacier volcano island peninsula lagoon meadow prairie
+
+# --- nature and weather ---------------------------------------------------
+cloud storm rainbow horizon sunrise sunset thunder lightning drizzle blizzard
+autumn season midnight twilight humidity temperature forecast climate
+
+# --- animals --------------------------------------------------------------
+horse sheep chicken pigeon eagle butterfly spider turtle shark dolphin whale
+tiger elephant monkey rabbit camel giraffe penguin dolphin squirrel hedgehog
+leopard cheetah antelope buffalo raccoon otter beaver falcon sparrow
+
+# --- adjectives -----------------------------------------------------------
+rapid strong narrow thick heavy empty clean dirty warm
+sweet bitter salty spicy delicious disgusting rotten
+angry afraid surprised tired bored satisfied disappointed proud
+clever stupid talented diligent responsible reliable honest generous patient
+stubborn urgent unnecessary essential possible complicated obvious confusing
+interesting boring serious frequent available confidential official outdated
+gorgeous elegant awkward fragile sturdy flexible rigid smooth rough glossy
+brilliant dreadful hilarious peculiar splendid stunning ghastly cheerful
+
+# --- verbs ----------------------------------------------------------------
+begin continue finish check receive remove insert deliver
+choose search answer speak understand remember forget attempt succeed
+assist disturb order purchase drive travel
+sleep drink clean teach draw dance laugh shout listen
+touch catch throw repair build destroy compare separate divide collect
+arrange transfer approach download upload print record translate invest
+publish describe explain register organise negotiate estimate calculate
+measure observe examine analyse improve maintain replace upgrade migrate
+
+# --- connectives and adverbs ----------------------------------------------
+approximately entirely especially particularly definitely probably certainly
+therefore nevertheless despite because additionally besides
+recently immediately shortly currently previously afterwards meanwhile
+whenever wherever although unless otherwise moreover furthermore however
+accordingly consequently regardless likewise similarly conversely
+
+# --- medicine and biology -------------------------------------------------
+cardiology neurology dermatology oncology radiology pathology anesthesia prognosis
+syndrome chronic acute benign malignant biopsy suture catheter stethoscope
+defibrillator antibiotic analgesic antiseptic immunity inflammation hormone enzyme
+protein glucose cholesterol arteries ventricle abdomen thorax cranium vertebra
+tendon ligament cartilage marrow plasma platelet antibody bacteria virus fungus
+parasite genome chromosome mitochondria membrane nucleus tissue organ artery
+capillary neuron synapse cortex cerebral spinal pulmonary hepatic renal gastric
+dosage sedative vaccine immune allergy asthma diabetes migraine fracture sprain
+bruise scar wound infection contagious quarantine epidemic pandemic outbreak
+
+# --- law and government ---------------------------------------------------
+plaintiff defendant litigation testimony affidavit subpoena indictment acquittal
+verdict appellate jurisdiction statute ordinance covenant arbitration mediation
+injunction deposition custody probate tribunal prosecutor magistrate warrant
+legislature parliament senator delegate constituency referendum amendment
+sovereignty diplomacy embassy consulate treaty sanction tariff quota
+bureaucracy municipality jurisdiction precedent liability negligence defamation
+plaintiff appellant respondent solicitor barrister notary paralegal
+
+# --- science and engineering ----------------------------------------------
+molecule electron neutron proton isotope catalyst oxidation polymer crystal
+spectrum amplitude velocity acceleration momentum inertia magnetism radiation
+photon quantum relativity entropy thermodynamics photosynthesis ecosystem
+evolution sediment tectonic erosion fossil mineral alloy titanium aluminium
+copper silicon carbon hydrogen oxygen nitrogen helium sodium calcium
+turbine piston valve bearing gasket flange conduit voltage ampere resistor
+capacitor transistor semiconductor circuit soldering welding lathe milling
+calibration tolerance friction torque leverage trajectory pendulum
+
+# --- architecture and construction ----------------------------------------
+facade cornice buttress colonnade atrium mezzanine foyer veranda pergola gazebo
+turret spire vault pillar scaffold blueprint renovation masonry concrete
+plaster insulation ventilation plumbing drainage foundation girder truss
+lintel threshold skylight cupola parapet balustrade portico
+
+# --- culinary -------------------------------------------------------------
+marinate braise poach blanch caramelize ferment garnish julienne whisk knead
+simmer skillet colander spatula ladle cinnamon paprika oregano rosemary
+coriander turmeric cardamom saffron vanilla nutmeg cumin thyme basil parsley
+custard meringue pastry sourdough baguette croissant risotto casserole
+seasoning marinade condiment vinaigrette
+
+# --- music and art --------------------------------------------------------
+symphony orchestra concerto sonata harmony melody rhythm tempo crescendo
+staccato soprano baritone violin cello clarinet trombone percussion canvas
+palette watercolour sculpture mosaic fresco portrait landscape gallery
+exhibition curator etching lithograph engraving pigment easel
+composer conductor ensemble quartet libretto choreography ballet opera
+
+# --- sports and outdoors --------------------------------------------------
+tournament championship athlete referee penalty offside tackle dribble marathon
+sprint hurdle javelin discus gymnastics wrestling fencing archery rowing canoe
+snorkel kayak paddle rappel bouldering trekking summit trailhead campsite
+compass binoculars harness carabiner crampon
+
+# --- rare adjectives ------------------------------------------------------
+meticulous ambiguous arbitrary coherent concise eloquent feasible fervent
+gregarious immaculate impeccable indignant ingenious intricate lucid
+nostalgic obsolete pragmatic prudent resilient robust scrupulous tenacious
+versatile vibrant whimsical zealous audacious benevolent candid diligent
+exquisite formidable gracious luminous magnanimous notorious opulent
+plausible quaint radiant serene tranquil unanimous venerable wary
+astute cordial demure earnest frugal humble jovial keen lenient modest
+
+# --- abstract nouns -------------------------------------------------------
+abundance adversity ambition apathy benevolence candour clarity compassion
+curiosity dignity empathy endurance equity gratitude humility integrity
+intuition legacy nuance obligation perseverance prosperity resilience serenity
+solidarity sincerity tenacity vigilance autonomy consensus discretion
+eloquence fortitude generosity ingenuity longevity magnitude novelty
+patience quandary reverence solitude temperance urgency validity
+
+# --- misc specialised -----------------------------------------------------
+almanac anthology archipelago barometer chandelier chronicle compendium
+dictionary directory encyclopedia gazette itinerary journal ledger manifest
+manuscript newsletter periodical questionnaire registry syllabus thesaurus
+apprentice artisan blacksmith carpenter cobbler cooper farrier locksmith
+mason potter tailor upholsterer weaver
+alcove antechamber banister canopy conservatory courtyard granary hearth
+larder loft pantry parlour vestibule wardrobe
+
+# --- finance, trade, agriculture ------------------------------------------
+arbitrage amortization annuity brokerage collateral commodity conglomerate
+debenture depreciation equilibrium escrow franchise fiduciary hedging
+indemnity leverage liquidity monopoly oligopoly remittance solvency
+speculation stipend subsidy surcharge underwriting warehouse wholesale
+agronomy apiary aquaculture arable compost cultivar fallow fodder
+germination harvester horticulture husbandry irrigation orchard pasture
+pesticide plough silage silo threshing vineyard windmill
+
+# --- geography, weather, materials ----------------------------------------
+altitude aquifer archipelago atoll basin cavern delta dune equator escarpment
+estuary fjord geyser gorge grotto hemisphere isthmus latitude longitude
+marsh moraine oasis plateau promontory ravine reef savanna steppe strait
+tributary tundra watershed wetland
+alabaster basalt ceramic corduroy denim granite limestone linen mahogany
+marble obsidian porcelain quartz sandstone slate suede tapestry velvet walnut
+
+# --- linguistics, publishing, scholarship ---------------------------------
+adjective adverb anagram apostrophe conjugation consonant dialect etymology
+grammar idiom lexicon linguistics metaphor morphology narrative orthography
+paragraph phoneme phrase pronoun punctuation semantics simile syllable
+synonym syntax verbatim vernacular vocabulary vowel
+annotation bibliography citation colophon copyright errata footnote
+glossary imprint index preface proofread typeface typography
+
+# --- everyday nouns and verbs ---------------------------------------------
+appliance banister canister chimney cupboard doorknob doormat dustbin
+fireplace hallway hinge kettle latch mantelpiece nightstand ottoman
+radiator shelving shutter sideboard staircase threshold wardrobe windowsill
+accumulate acknowledge accomplish administer alleviate anticipate articulate
+assemble attribute authorise circulate cultivate delegate demonstrate
+designate diminish distinguish elaborate eliminate emphasise encounter
+endeavour enhance establish evaluate facilitate formulate illustrate
+implement incorporate initiate integrate interpret investigate manipulate
+navigate originate participate persuade postpone preserve proclaim
+recommend reinforce reproduce resolve scrutinise stimulate substitute
+supervise terminate transform undertake validate withdraw
+
+# --- additional specialised vocabulary ------------------------------------
+aperture axiom ballast bellows binnacle bobbin bracket bulwark caliper
+cartridge chassis clapper crucible cylinder diaphragm escutcheon ferrule
+filament flywheel funnel gimbal grommet gyroscope hopper impeller
+manifold mandrel nozzle pinion plunger ratchet reservoir rivet rotor
+shackle sprocket stanchion strut swivel tappet throttle trunnion winch
+abacus algorithm axiom binomial calculus coefficient denominator derivative
+factorial fraction geometry hypotenuse integral logarithm matrix numerator
+parabola perimeter permutation polygon quotient radius tangent theorem
+trigonometry variance vector vertex
+adjacent ancillary auxiliary composite concurrent congruent contiguous
+cumulative discrete equivalent explicit implicit inherent intrinsic
+nominal ordinal parallel perpendicular reciprocal residual sequential
+subsequent successive symmetrical tangential uniform

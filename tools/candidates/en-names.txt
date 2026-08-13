@@ -1,0 +1,90 @@
+# English candidate NAMES (people, surnames, places).
+# Kept separate so the accepted-name count can be verified independently.
+
+# --- names: male first ----------------------------------------------------
+james robert michael william richard joseph thomas charles christopher
+matthew anthony donald steven andrew kenneth joshua kevin brian george edward
+ronald timothy jason jeffrey ryan jacob nicholas eric jonathan stephen justin
+brandon benjamin samuel gregory alexander raymond patrick dennis tyler aaron
+nathan douglas peter zachary walter harold jeremy ethan keith roger gerald
+christian austin lawrence jesse bryan jordan albert dylan bruce gabriel
+logan wayne ralph eugene randy vincent russell philip johnny bobby
+lucas mason oliver elijah theodore sebastian jasper felix desmond bertram
+marcus julius vincent gerard clement horace edgar norman leonard sidney
+
+# --- names: female first --------------------------------------------------
+patricia jennifer linda elizabeth barbara susan jessica sarah karen nancy
+margaret betty sandra ashley dorothy kimberly emily donna michelle carol amanda
+melissa deborah stephanie rebecca laura sharon cynthia kathleen amy shirley
+angela brenda pamela nicole samantha katherine emma christine catherine debra
+carolyn janet virginia heather diane julie joyce victoria olivia christina
+lauren joan evelyn judith megan cheryl andrea hannah martha jacqueline gloria
+teresa kathryn janice alice madison abigail julia grace denise amber marilyn
+danielle beverly charlotte natalie theresa diana brittany sophia penelope
+matilda beatrice clarissa harriet lydia miriam rosalind vivienne winifred
+
+# --- names: surnames ------------------------------------------------------
+smith johnson williams brown jones garcia miller davis rodriguez martinez
+hernandez lopez gonzalez wilson anderson taylor moore jackson martin perez
+thompson harris sanchez clark ramirez lewis robinson walker allen wright
+scott torres nguyen flores green adams nelson baker rivera campbell mitchell
+carter roberts gomez phillips evans turner edwards collins reyes stewart
+morris morales murphy rogers gutierrez ortiz morgan cooper peterson bailey
+howard ramos richardson watson brooks chavez bennett mendoza ruiz hughes
+alvarez castillo sanders patel myers foster jimenez fletcher hamilton
+kensington montgomery patterson sullivan thornton whitfield abernathy
+
+# --- names: places --------------------------------------------------------
+london berlin madrid vienna prague warsaw amsterdam brussels lisbon dublin
+athens moscow tokyo beijing bangkok mumbai sydney melbourne toronto vancouver
+montreal chicago boston seattle denver dallas houston phoenix atlanta miami
+orlando nashville portland detroit cleveland baltimore philadelphia jerusalem
+edinburgh glasgow liverpool manchester bristol oxford cambridge brighton
+budapest bucharest belgrade zagreb helsinki stockholm copenhagen oslo reykjavik
+
+# --- more surnames --------------------------------------------------------
+ackerman aldridge armstrong ashford atkinson babcock bancroft barclay barlow
+bartlett beaumont bellamy bishop blackwood blanchard bowman bradford bradshaw
+brennan bridges brockman burnett caldwell calloway carmichael carrington
+chandler chapman chesterton clayton clifford coleman compton conrad copeland
+cornwall crawford crompton cunningham dalton davenport dawson delaney donovan
+driscoll dunbar duncan eastwood ellsworth emerson everett fairbanks fairfax
+faulkner ferguson finnegan fitzgerald flanagan forsythe galloway gardner
+garrison gilbert goodwin granger grayson griffin hancock hargrove harrington
+hartley hawthorne hendricks holloway hopkins houghton huntington ingram
+kingsley kirkland lancaster langford lawson leighton lindsay livingston
+lockhart mansfield marlowe mcallister mckinley meredith middleton milburn
+mortimer newton norris oakley osborne pemberton pendleton pennington preston
+prescott quimby radcliffe randolph redmond ridgeway rockwell rutherford
+sanderson sheffield sherwood sinclair somerset stanton sterling stratford
+sutherland swanson tremaine underwood vanderbilt wadsworth wallace warrington
+westbrook wetherby wheatley whitaker whitmore wilkinson winchester winslow
+woodward worthington yarborough
+
+# --- more given names -----------------------------------------------------
+adeline agatha amelia anastasia annabel arabella augustine aurelia
+barnaby bartholomew bernadette blanche cassandra cecilia clementine cordelia
+cornelius cressida cyril damian delphine dominic dorothea edmund eleanor
+eloise emmeline ernestine esmeralda eustace evangeline fenella ferdinand
+florence francesca frederick genevieve geraldine gertrude gideon gwendolyn
+henrietta hortensia humphrey ignatius imogen isadora jerome josephine
+juliana katrina lavinia leopold lorraine lucinda ludwig magdalene marcella
+marguerite marianne maximilian melisande mildred montague nathaniel octavia
+ophelia oswald patience percival philippa phoebe primrose quentin
+raphael reginald rosalie roxanne rupert seraphina sylvester tabitha
+thaddeus theodora tobias ursula valentina verity wilhelmina winston
+yolanda zachariah zelda augustus barnabas casimir demetrius evander
+
+# --- more place names -----------------------------------------------------
+adelaide auckland barcelona bergen bilbao bologna bordeaux bratislava
+bremen brisbane calgary canberra cardiff catania cologne cordoba dortmund
+dresden dubrovnik dundee eindhoven florence frankfurt gdansk geneva
+genoa gothenburg granada graz hamburg hanover innsbruck istanbul
+kingston krakow leipzig lille limerick ljubljana lucerne lyon
+maastricht malmo mannheim marseille milan monterrey montpellier munich
+nantes naples newcastle nottingham nuremberg odense ottawa padua
+palermo perugia pisa plymouth porto potsdam quebec ravenna
+regensburg rotterdam salzburg santander sarajevo seville sheffield
+siena southampton stuttgart tallinn tampere thessaloniki toulouse trieste
+turin uppsala utrecht valencia valletta venice verona vilnius
+winnipeg wroclaw yokohama zaragoza zurich

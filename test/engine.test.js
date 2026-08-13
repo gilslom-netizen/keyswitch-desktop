@@ -707,15 +707,42 @@ test('engine: a follow-up opposite-direction fix never re-flips the previous cor
   native.calls.typed = '';
   native.calls.backspaces = 0;
 
-  // "hello" on the Hebrew layout → י ק ך ך ם
+  // "hello" on the Hebrew layout → י ק ך ך ם. "hello" is an instant word, so
+  // this converts on its last letter rather than waiting for the space.
   for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
-  pressKey(engine, keymapK.Space);
 
   // Only the second word is re-flipped; "שלום" is untouched.
   assert.ok(!native.calls.typed.includes('Akuo'), 'the prior fix must not be re-flipped');
-  assert.strictEqual(native.calls.backspaces, 6, 'only "יקךךם " (6 chars) is erased, not the whole line');
-  assert.strictEqual(native.calls.typed.trim(), 'Hello'); // single word → capitalized
-  assert.strictEqual(engine.buffer, 'שלום Hello ');
+  assert.strictEqual(native.calls.backspaces, 5, 'only "יקךךם" is erased, not the whole line');
+  assert.strictEqual(native.calls.typed, 'Hello'); // single word → capitalized
+  assert.strictEqual(engine.buffer, 'שלום Hello');
+});
+
+test('engine: the run clamp still protects a prior fix on the space-triggered path', () => {
+  // Same protection as above for a word that is NOT instant, so the clamp
+  // itself keeps being exercised even as the instant list grows.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  const instant = require('../src/engine/instant-words');
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // → "שלום ", layout now 'he'
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+  native.calls.typed = '';
+  native.calls.backspaces = 0;
+
+  // "the" on the Hebrew layout → א ט ק, too short to be an instant word.
+  const keys = [keymapK.T, keymapK.H, keymapK.E];
+  assert.strictEqual(instant.lookupInstant('אטק'), null, 'precondition: not instant');
+  for (const k of keys) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, '', 'nothing fires before the boundary');
+  pressKey(engine, keymapK.Space);
+
+  assert.ok(!native.calls.typed.includes('Akuo'), 'the prior fix must not be re-flipped');
+  assert.strictEqual(native.calls.backspaces, 4, 'only "אטק " is erased');
+  assert.strictEqual(engine.buffer, 'שלום The ');
 });
 
 test('engine: toggling autocorrect off clears the stale run', () => {
@@ -919,4 +946,441 @@ test('engine: a window that ignores layout switches stops being modeled optimist
   for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   assert.strictEqual(engine._pendingLayout, null, 'no second bet on a window that ignores us');
+});
+
+test('engine: ? ! " ( ) [ ] close a word and trigger the correction', () => {
+  // In a chat, "fi?" is followed by Enter and the message is gone — waiting
+  // for a space there means waiting forever. These seven marks are safe to
+  // treat as boundaries precisely because they are NOT letters on either
+  // layout, unlike , . ; / which type ת ץ ף and q on the Hebrew side.
+  const keymapK = keymap.UiohookKey;
+  const cases = [
+    ['?', keymapK.Slash, true], ['!', keymapK['1'], true], ['"', keymapK.Quote, true],
+    [')', keymapK['0'], true], ['(', keymapK['9'], true],
+    [']', keymapK.BracketRight, false], ['[', keymapK.BracketLeft, false]
+  ];
+  for (const [mark, keycode, shiftKey] of cases) {
+    const native = makeFakeNative({ layout: 'en' });
+    const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+    for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+    pressKey(engine, keycode, { shiftKey });
+    assert.strictEqual(native.calls.backspaces, 5, `${mark}: the mark is erased with the word`);
+    assert.strictEqual(native.calls.typed, 'שלום' + native.calls.typed.slice(4),
+      `${mark}: word converted`);
+    assert.ok(native.calls.typed.startsWith('שלום'), `${mark}: converted to שלום`);
+    assert.strictEqual(native.calls.typed.length, 5, `${mark}: the mark is retyped verbatim`);
+    assert.deepStrictEqual(native.calls.layoutSet, ['he'], `${mark}: layout switched`);
+  }
+});
+
+test('engine: a boundary mark is carried through verbatim, not converted', () => {
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Slash, { shiftKey: true });
+  assert.strictEqual(native.calls.typed, 'שלום?');
+  assert.strictEqual(engine.buffer, 'שלום?');
+});
+
+test('engine: , . ; / still are NOT boundaries — they are letters on the other layout', () => {
+  // Regression guard for the boundary change: making these marks boundaries
+  // too would break every Hebrew word that ends in ת ץ ף, because the key
+  // that types those letters IS the comma/period/semicolon key.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  // "zt," is זאת — the trailing comma is the letter ת, not punctuation.
+  for (const k of [keymapK.Z, keymapK.T]) pressKey(engine, k);
+  pressKey(engine, keymapK.Comma);
+  assert.strictEqual(native.calls.typed, '', 'no correction yet — the word is not closed');
+  pressKey(engine, keymapK.Space);
+  assert.strictEqual(native.calls.typed, 'זאת ', 'and the comma is part of the word');
+});
+
+test('engine: a second word before a boundary mark converts without touching the first', () => {
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space);
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+  native.calls.typed = '';
+  native.calls.backspaces = 0;
+  // "the" on the Hebrew layout (א ט ק) is not an instant word, so it waits for
+  // the '!' boundary — and only that word is touched.
+  for (const k of [keymapK.T, keymapK.H, keymapK.E]) pressKey(engine, k);
+  pressKey(engine, keymapK['1'], { shiftKey: true });
+  assert.strictEqual(native.calls.backspaces, 4, 'only "אטק!" is erased');
+  assert.strictEqual(native.calls.typed, 'The!');
+});
+
+// ---------------------------------------------------------------------------
+// curated word lists (tools/curate-wordlists.js)
+// ---------------------------------------------------------------------------
+test('wordlists-curated: at least 800 hand-verified words per language', () => {
+  const c = require('../src/engine/wordlists-curated');
+  assert.ok(c.CURATED_HE.length >= 800, `CURATED_HE has only ${c.CURATED_HE.length}`);
+  assert.ok(c.CURATED_EN.length >= 800, `CURATED_EN has only ${c.CURATED_EN.length}`);
+});
+
+test('wordlists-curated: at least 200 of them are names, per language', () => {
+  const c = require('../src/engine/wordlists-curated');
+  const names = require('../tools/candidates/.accepted-names.json');
+  const he = new Set(c.CURATED_HE);
+  const en = new Set(c.CURATED_EN);
+  assert.ok(names.he.length >= 200, `only ${names.he.length} Hebrew names`);
+  assert.ok(names.en.length >= 200, `only ${names.en.length} English names`);
+  for (const n of names.he) assert.ok(he.has(n), `Hebrew name "${n}" missing from the shipped list`);
+  for (const n of names.en) assert.ok(en.has(n), `English name "${n}" missing from the shipped list`);
+});
+
+test('wordlists-curated: every word is pure letters of its own language', () => {
+  const c = require('../src/engine/wordlists-curated');
+  for (const w of c.CURATED_HE) assert.ok(/^[א-ת]{3,}$/.test(w), `bad Hebrew entry "${w}"`);
+  for (const w of c.CURATED_EN) assert.ok(/^[a-z]{3,}$/.test(w), `bad English entry "${w}"`);
+});
+
+test('wordlists-curated: no curated word duplicates a shipped one', () => {
+  const c = require('../src/engine/wordlists-curated');
+  const extra = require('../src/engine/wordlists-extra');
+  const priorHE = new Set(dict.BASE_HE.concat(extra.EXTRA_HE));
+  const priorEN = new Set(dict.BASE_EN.concat(extra.EXTRA_EN));
+  for (const w of c.CURATED_HE) assert.ok(!priorHE.has(w), `duplicate Hebrew word "${w}"`);
+  for (const w of c.CURATED_EN) assert.ok(!priorEN.has(w), `duplicate English word "${w}"`);
+  assert.strictEqual(new Set(c.CURATED_HE).size, c.CURATED_HE.length, 'duplicates within CURATED_HE');
+  assert.strictEqual(new Set(c.CURATED_EN).size, c.CURATED_EN.length, 'duplicates within CURATED_EN');
+});
+
+test('wordlists-curated: no curated word collides across layouts', () => {
+  // Same rule as the generated lists: a curated word whose layout-flip is a
+  // real word of the other language would make that word get "corrected"
+  // every time somebody types it on purpose.
+  const c = require('../src/engine/wordlists-curated');
+  const fullEN = new Set(dict.FULL_EN);
+  const fullHE = new Set(dict.FULL_HE);
+  const strip = (s, re) => s.replace(re, '');
+  for (const h of c.CURATED_HE) {
+    const flip = strip(strip(dict.swapLayout(h, 'he2en'), /^[^A-Za-z]+/), /[^A-Za-z]+$/).toLowerCase();
+    assert.ok(!fullEN.has(flip), `HE "${h}" flips to English word "${flip}"`);
+    for (const p of dict.HE_PREFIXES) {
+      const pf = strip(strip(dict.swapLayout(p + h, 'he2en'), /^[^A-Za-z]+/), /[^A-Za-z]+$/).toLowerCase();
+      assert.ok(!fullEN.has(pf), `HE "${h}" prefix-flips to English word "${pf}"`);
+    }
+  }
+  for (const w of c.CURATED_EN) {
+    const flip = strip(strip(dict.swapLayout(w, 'en2he'), /^[^֐-׿]+/), /[^֐-׿]+$/);
+    assert.ok(!fullHE.has(flip), `EN "${w}" flips to Hebrew word "${flip}"`);
+    let s = flip;
+    for (let i = 0; i < 2 && s.length > 3 && dict.HE_PREFIXES.indexOf(s[0]) >= 0; i++) {
+      s = s.slice(1);
+      assert.ok(!fullHE.has(s), `EN "${w}" flips to prefixed Hebrew word "${flip}"`);
+    }
+  }
+});
+
+test('wordlists-curated: no curated word is within ONE EDIT of a word of the other language', () => {
+  // The stricter bar these get over the generated lists. Real typing contains
+  // typos: if a curated word's flip sits one keystroke from an ordinary word,
+  // every fat-fingered instance of that word would be "corrected" into
+  // confident gibberish of the other language.
+  const c = require('../src/engine/wordlists-curated');
+  const withinOne = (a, b) => {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    if (a.length === b.length) {
+      let d = 0;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++d > 1) return false;
+      return true;
+    }
+    const s = a.length < b.length ? a : b;
+    const l = a.length < b.length ? b : a;
+    let i = 0, j = 0, skipped = false;
+    while (i < s.length && j < l.length) {
+      if (s[i] === l[j]) { i++; j++; continue; }
+      if (skipped) return false;
+      skipped = true; j++;
+    }
+    return true;
+  };
+  const bucket = (words) => {
+    const m = new Map();
+    for (const w of words) {
+      if (!m.has(w.length)) m.set(w.length, []);
+      m.get(w.length).push(w);
+    }
+    return m;
+  };
+  const enByLen = bucket(dict.FULL_EN);
+  const heByLen = bucket(dict.FULL_HE);
+  const strip = (s, a, b) => s.replace(a, '').replace(b, '');
+  const check = (flip, byLen, label) => {
+    if (flip.length < 3) return;
+    for (const len of [flip.length - 1, flip.length, flip.length + 1]) {
+      for (const w of byLen.get(len) || []) {
+        assert.ok(!withinOne(flip, w), `${label} — "${flip}" is one edit from "${w}"`);
+      }
+    }
+  };
+  for (const h of c.CURATED_HE) {
+    check(strip(dict.swapLayout(h, 'he2en'), /^[^A-Za-z]+/, /[^A-Za-z]+$/).toLowerCase(), enByLen, `HE "${h}"`);
+  }
+  for (const w of c.CURATED_EN) {
+    check(strip(dict.swapLayout(w, 'en2he'), /^[^֐-׿]+/, /[^֐-׿]+$/), heByLen, `EN "${w}"`);
+  }
+});
+
+test('wordlists-curated: curated words are actually detected as layout mistakes', () => {
+  // End-to-end proof that adding them changed behavior: typing one of these on
+  // the wrong layout is now a mistake the engine recognises.
+  const c = require('../src/engine/wordlists-curated');
+  // Take real curated words and type them on the wrong layout.
+  for (const word of ['ארכיון', 'אוניברסיטה', 'המשכיות']) {
+    assert.ok(c.CURATED_HE.includes(word), `precondition: ${word} is curated`);
+    assert.strictEqual(dict.classify(word, false).kind, 'correct', `${word} is a word`);
+    const typed = dict.swapLayout(word, 'he2en');
+    const r = dict.classify(typed, false);
+    assert.strictEqual(r.kind, 'wrong', `"${typed}" (${word}) should be a recognised mistake`);
+    assert.strictEqual(r.direction, 'en2he');
+  }
+  for (const word of ['kubernetes', 'stethoscope', 'pomegranate']) {
+    assert.ok(c.CURATED_EN.includes(word), `precondition: ${word} is curated`);
+    assert.strictEqual(dict.classify(word, false).kind, 'correct', `${word} is a word`);
+    const typed = dict.swapLayout(word, 'en2he');
+    const r = dict.classify(typed, false);
+    assert.strictEqual(r.kind, 'wrong', `"${typed}" (${word}) should be a recognised mistake`);
+    assert.strictEqual(r.direction, 'he2en');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// instant conversion (no space needed) — src/engine/instant-words.js
+// ---------------------------------------------------------------------------
+test('instant-words: every trigger is letters only, so punctuation can never fire one', () => {
+  const inst = require('../src/engine/instant-words');
+  for (const [typed, [word]] of Object.entries(inst.INSTANT)) {
+    const heWord = /[א-ת]/.test(word);
+    // A Hebrew word is typed with Latin keys and vice versa.
+    const re = heWord ? /^[a-z]+$/ : /^[א-ת]+$/;
+    assert.ok(re.test(typed), `trigger "${typed}" (${word}) is not letters only`);
+  }
+});
+
+test('instant-words: no trigger contains a punctuation-typed letter', () => {
+  // ת ץ ף are typed with , . ; and q w are typed with / ' — a word containing
+  // one produces a trigger with real punctuation in it, which ordinary text is
+  // full of. Those words wait for a boundary like everything else.
+  const inst = require('../src/engine/instant-words');
+  for (const [, [word]] of Object.entries(inst.INSTANT)) {
+    if (/[א-ת]/.test(word)) assert.ok(!/[תץף]/.test(word), `Hebrew instant word "${word}" has ת/ץ/ף`);
+    else assert.ok(!/[qw]/.test(word), `English instant word "${word}" has q/w`);
+  }
+});
+
+test('instant-words: no trigger is a prefix of another trigger', () => {
+  // The property that stops a fire in the middle of a longer word.
+  const inst = require('../src/engine/instant-words');
+  const all = Object.keys(inst.INSTANT);
+  const set = new Set(all);
+  for (const t of all) {
+    for (let i = inst.INSTANT_MIN_LEN; i < t.length; i++) {
+      assert.ok(!set.has(t.slice(0, i)), `trigger "${t}" starts with trigger "${t.slice(0, i)}"`);
+    }
+  }
+});
+
+test('instant-words: no trigger is a word of the other language', () => {
+  const inst = require('../src/engine/instant-words');
+  const fullEN = new Set(dict.FULL_EN);
+  const fullHE = new Set(dict.FULL_HE);
+  for (const [typed, [word]] of Object.entries(inst.INSTANT)) {
+    if (/[א-ת]/.test(word)) assert.ok(!fullEN.has(typed.toLowerCase()), `trigger "${typed}" is an English word`);
+    else assert.ok(!fullHE.has(typed), `trigger "${typed}" is a Hebrew word`);
+  }
+});
+
+test('instant-words: every trigger converts back to its own word', () => {
+  const inst = require('../src/engine/instant-words');
+  for (const [typed, [word, dirCode]] of Object.entries(inst.INSTANT)) {
+    const direction = dirCode === 0 ? 'en2he' : 'he2en';
+    assert.strictEqual(convertFullText(typed, direction).toLowerCase(), word.toLowerCase(),
+      `trigger "${typed}" does not convert to "${word}"`);
+  }
+});
+
+test('instant-words: the list is large enough to be worth having', () => {
+  const inst = require('../src/engine/instant-words');
+  assert.ok(Object.keys(inst.INSTANT).length >= 2000,
+    `only ${Object.keys(inst.INSTANT).length} instant words`);
+  assert.ok(inst.INSTANT_MIN_LEN >= 5, 'triggers must be relatively long');
+});
+
+test('engine: an instant word converts on its last letter, with no space', () => {
+  const keymapK = keymap.UiohookKey;
+  const inst = require('../src/engine/instant-words');
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  // "hello" typed on the Hebrew layout comes out as יקךךם.
+  assert.ok(inst.lookupInstant('יקךךם'), 'precondition: an instant word');
+  for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
+
+  assert.strictEqual(native.calls.typed, 'Hello', 'converted without a boundary');
+  assert.strictEqual(native.calls.backspaces, 5);
+  assert.deepStrictEqual(native.calls.layoutSet, ['en'], 'and the layout follows');
+});
+
+test('engine: a non-instant word still waits for a boundary', () => {
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k); // שלום, 4 letters
+  assert.strictEqual(native.calls.typed, '', 'too short to be instant');
+  pressKey(engine, keymapK.Space);
+  assert.strictEqual(native.calls.typed, 'שלום ');
+});
+
+test('engine: an instant trigger only fires at an observed word boundary', () => {
+  // Mid-word it must stay silent: the letters before it are part of a word the
+  // user is still typing, and converting a suffix is the תיעוד→תיעUS hazard.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  pressKey(engine, keymapK.X); // one letter first — no boundary before the trigger
+  for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, '', 'a trigger glued to a preceding word must not fire');
+});
+
+test('engine: an instant trigger is held after an in-place resume', () => {
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  pauseTyping(engine, { midWord: true }); // caret may sit mid-word on screen
+  for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, '', 'no instant fire with an unknown left edge');
+});
+
+test('engine: a rejected instant word stops firing instantly', () => {
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, 'Hello');
+  engine.revertLastFix();
+
+  native.calls.typed = '';
+  engine.cooldownUntil = 0; // skip the 30s cooldown for the test
+  engine.resetRun();
+  for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, '', 'a word the user rejected must not fire again');
+});
+
+test('engine: an instant fire during the cooldown is held', () => {
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  // One key first so the window is already synced — _syncWindow clears the
+  // cooldown on a focus change, which would otherwise defeat the test.
+  pressKey(engine, keymapK.Space);
+  engine.cooldownUntil = Date.now() + 30000;
+  for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
+  assert.strictEqual(native.calls.typed, '');
+});
+
+// ---------------------------------------------------------------------------
+// fuzz — invariants that must hold no matter what the user types
+// ---------------------------------------------------------------------------
+test('engine: random typing never throws and never desyncs the model', () => {
+  // The engine reconstructs the screen from a keystroke stream, so its one
+  // non-negotiable invariant is that what it asks to ERASE is exactly what its
+  // own model says is on screen at that point. If those ever disagree, a
+  // correction eats the wrong characters — the corruption class this whole
+  // engine is built to avoid. Drive it with arbitrary input and check that.
+  const K = keymap.UiohookKey;
+  const pool = [
+    K.A, K.K, K.U, K.O, K.H, K.E, K.L, K.S, K.D, K.T, K.I, K.N, K.M, K.C, K.B,
+    K.Comma, K.Period, K.Semicolon, K.Slash, K.Quote, K['1'], K['9'], K['0'],
+    K.BracketLeft, K.BracketRight, K.Space, K.Backspace, K.Enter, K.Tab,
+    K.ArrowLeft, K.Escape, 0
+  ];
+  // Deterministic PRNG so a failure is reproducible.
+  let seed = 20260813;
+  const rnd = (n) => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed % n;
+  };
+
+  for (let round = 0; round < 40; round++) {
+    const native = makeFakeNative({ layout: round % 2 ? 'he' : 'en' });
+    const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+    let modelBefore = '';
+    engine.on('corrected', () => {});
+    const origApply = engine._applyFix.bind(engine);
+    engine._applyFix = (fix) => {
+      // What we are about to erase must be exactly the tail of the buffer we
+      // believe is on screen, starting where we say it starts.
+      assert.strictEqual(
+        modelBefore.slice(fix.runStart, fix.runStart + fix.runOriginal.length),
+        fix.runOriginal,
+        `round ${round}: run to erase does not match the model`
+      );
+      assert.ok(fix.runStart >= 0, `round ${round}: negative runStart`);
+      return origApply(fix);
+    };
+
+    for (let i = 0; i < 300; i++) {
+      modelBefore = engine.buffer;
+      const keycode = pool[rnd(pool.length)];
+      assert.doesNotThrow(() => {
+        engine._onKeydown({
+          keycode,
+          shiftKey: rnd(4) === 0,
+          ctrlKey: rnd(20) === 0,
+          altKey: false,
+          metaKey: false,
+          time: Date.now()
+        });
+      }, `round ${round}, step ${i}, keycode ${keycode}`);
+      assert.ok(engine.buffer.length <= 2001, 'buffer must stay bounded');
+    }
+    assert.doesNotThrow(() => engine.revertLastFix());
+  }
+});
+
+test('engine: an instant trigger is never fired from Object.prototype', () => {
+  // lookupInstant is fed raw slices of user text. On a plain object the
+  // strings "constructor", "toString" and "__proto__" would each return an
+  // inherited member and read as a match.
+  const inst = require('../src/engine/instant-words');
+  for (const probe of ['constructor', 'toString', '__proto__', 'valueOf', 'hasOwnProperty']) {
+    assert.strictEqual(inst.lookupInstant(probe), null, `"${probe}" must not match`);
+  }
+});
+
+test('engine: typing an instant word straight through a correction still converts it', () => {
+  // The raced keys finish an instant word mid-repair. There is no boundary for
+  // evaluate() to work with, so without the instant re-check the word is lost.
+  const K = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [K.A, K.K, K.U, K.O]) pressKey(engine, k);
+  pressKey(engine, K.Space); // "akuo " -> "שלום ", layout now 'he'
+  // Without pausing they type "hello" on the now-Hebrew layout: 5 raced keys.
+  for (const k of [K.H, K.E, K.L, K.L, K.O]) pressKey(engine, k);
+  for (let i = 0; i < 5; i++) pressKey(engine, K.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+  assert.strictEqual(engine.buffer, 'שלום יקךךם', 'raced word repaired onto the screen');
+
+  native.calls.typed = '';
+  native.calls.backspaces = 0;
+  // Repair echoes: erase 'akuo שלום ' (10), retype 'שלום יקךךם' (10).
+  for (let i = 0; i < 10; i++) pressKey(engine, K.Backspace);
+  for (let i = 0; i < 10; i++) pressKey(engine, 0);
+
+  assert.strictEqual(native.calls.typed, 'Hello', 'the instant word converts once the screen settles');
+  assert.strictEqual(engine.buffer, 'שלום Hello');
 });
