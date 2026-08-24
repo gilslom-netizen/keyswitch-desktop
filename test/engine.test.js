@@ -9,7 +9,7 @@ const assert = require('node:assert');
 const { convertFullText } = require('../src/engine/shared_logic');
 const dict = require('../src/engine/dictionaries');
 const keymap = require('../src/engine/keymap');
-const { AutocorrectEngine, computeRunStart } = require('../src/engine/autocorrect-engine');
+const { AutocorrectEngine, computeRunStart, refineRunStart } = require('../src/engine/autocorrect-engine');
 
 // ---------------------------------------------------------------------------
 // convertFullText
@@ -71,6 +71,39 @@ test('classify: Hebrew word ending in ף (semicolon key) is detected — כיף 
 test('classify: correctly-typed English with real trailing punctuation stays correct', () => {
   assert.strictEqual(dict.classify('hello,', false).kind, 'correct');
   assert.strictEqual(dict.classify('nice.', false).kind, 'correct');
+});
+
+// ---------------------------------------------------------------------------
+// cross-layout ambiguity
+// ---------------------------------------------------------------------------
+// A handful of words are real in BOTH scripts: "to" is also "אם", "go" is also
+// "עם", "do" is also "גם". classify() has to call them 'correct' — correcting
+// them would break every ordinary "to" — but that verdict means "leave this
+// word alone", NOT "the user is typing this language", and the engine has to
+// be able to tell the two apart.
+test('isAmbiguous: a word that is real in both scripts is marked', () => {
+  for (const w of ['to', 'go', 'do']) {
+    const cls = dict.classify(w, false);
+    assert.strictEqual(cls.kind, 'correct', `${w} must stay a word`);
+    assert.strictEqual(dict.isAmbiguous(w, cls), true, `${w} spells a Hebrew word too`);
+  }
+  for (const w of ['אם', 'עם', 'גם']) {
+    const cls = dict.classify(w, false);
+    assert.strictEqual(cls.kind, 'correct', `${w} must stay a word`);
+    assert.strictEqual(dict.isAmbiguous(w, cls), true, `${w} spells an English word too`);
+  }
+});
+
+test('isAmbiguous: an ordinary word is not marked, in either language', () => {
+  for (const w of ['hello', 'question', 'שלום', 'תודה']) {
+    assert.strictEqual(dict.isAmbiguous(w, dict.classify(w, false)), false, w);
+  }
+});
+
+test('isAmbiguous: only a correctly-typed word can be ambiguous', () => {
+  // A mistake is not "evidence for neither side" — it is evidence.
+  assert.strictEqual(dict.isAmbiguous('akuo', dict.classify('akuo', false)), false);
+  assert.strictEqual(dict.isAmbiguous('xkcd', dict.classify('xkcd', false)), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -150,6 +183,55 @@ test('computeRunStart: whole run converts when everything is wrong-layout', () =
   const s = 'akuo kv';
   const rs = computeRunStart(s, 0, s.length, 'en2he');
   assert.strictEqual(rs, 0);
+});
+
+// ---------------------------------------------------------------------------
+// refineRunStart
+// ---------------------------------------------------------------------------
+const classifyForRun = (w) => {
+  const cls = dict.classify(w, false);
+  if (cls.kind === 'correct') cls.ambiguous = dict.isAmbiguous(w, cls);
+  return cls;
+};
+
+test('refineRunStart: the run stops at a correct word of the script it converts FROM', () => {
+  // computeRunStart only stops at words already written in the TARGET script,
+  // so on its own it would drag this "hello" into an en2he conversion.
+  const s = 'hello akuo';
+  const geometric = computeRunStart(s, 0, s.length, 'en2he');
+  assert.strictEqual(geometric, 0, 'precondition: geometry alone reaches back to 0');
+  assert.strictEqual(s.slice(refineRunStart(s, geometric, 6, classifyForRun)), 'akuo');
+});
+
+test('refineRunStart: correct Hebrew before a he2en mistake is not swept in', () => {
+  // The same hole in the other direction: computeRunStart looks for LATIN
+  // letters here and finds none in "שלום", so it reaches back past it.
+  const s = 'שלום יקךךם';
+  const geometric = computeRunStart(s, 0, s.length, 'he2en');
+  assert.strictEqual(geometric, 0, 'precondition: geometry alone reaches back to 0');
+  assert.strictEqual(s.slice(refineRunStart(s, geometric, 5, classifyForRun)), 'יקךךם');
+});
+
+test('refineRunStart: an ambiguous word joins a run that is proven mistyped', () => {
+  // "nv to v,nubv" is מה אם התמונה typed on the English layout. The "to" in
+  // the middle is also a real English word, but "nv" ahead of it is not — the
+  // run is mistyped, so the ambiguous word converts with it.
+  const s = 'nv to v,nubv';
+  assert.strictEqual(refineRunStart(s, computeRunStart(s, 0, 6, 'en2he'), 6, classifyForRun), 0);
+});
+
+test('refineRunStart: an ambiguous word alone does not extend a run', () => {
+  // Nothing here says the "to" was meant as אם, and the caret may have started
+  // mid-word on screen ("pho|to"), so it is left exactly as typed.
+  const s = 'to v,nubv';
+  assert.strictEqual(refineRunStart(s, computeRunStart(s, 0, 3, 'en2he'), 3, classifyForRun), 3);
+});
+
+test('refineRunStart: a leading boundary mark is kept in the run', () => {
+  // "(akuo" — the bracket has no word to classify, so the geometric answer
+  // stands and the bracket still gets mirrored with the rest of the run.
+  const s = '(akuo';
+  assert.strictEqual(refineRunStart(s, computeRunStart(s, 0, s.length, 'en2he'), 1, classifyForRun), 0);
 });
 
 // ---------------------------------------------------------------------------
@@ -1345,6 +1427,81 @@ test('engine: an instant word converts on its last letter, with no space', () =>
   assert.strictEqual(native.calls.typed, 'Hello', 'converted without a boundary');
   assert.strictEqual(native.calls.backspaces, 5);
   assert.deepStrictEqual(native.calls.layoutSet, ['en'], 'and the layout follows');
+});
+
+test('engine: an instant trigger converts the whole run, not just itself', () => {
+  // The bug this file's ambiguity work exists for. "מה אם התמונה" typed on the
+  // English layout is "nv to v,nubv":
+  //   * "nv" (מה) is two letters at the very start of the run, so the
+  //     first-word guard holds it — correctly, it cannot see the caret;
+  //   * "to" (אם) is a real English word, so it read as proof the user was
+  //     typing English;
+  //   * "v,nubv" (התמונה) is an instant trigger, and it converted ALONE.
+  // The screen was left reading "nv to התמונה", and the lastFix clamp then
+  // sealed those first two words out of every later run for good. A trigger is
+  // the strongest evidence there is that the run around it was mistyped, so it
+  // now converts the same span a space-triggered correction would.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  const key = {
+    n: keymapK.N, v: keymapK.V, t: keymapK.T, o: keymapK.O, u: keymapK.U,
+    b: keymapK.B, ',': keymapK.Comma, ' ': keymapK.Space
+  };
+  const run = 'nv to v,nubv';
+  assert.ok(require('../src/engine/instant-words').lookupInstant('v,nubv'),
+    'precondition: התמונה is an instant word');
+  for (const ch of run) pressKey(engine, key[ch]);
+
+  assert.strictEqual(native.calls.typed, 'מה אם התמונה', 'the whole sentence, not one word');
+  assert.strictEqual(native.calls.backspaces, run.length, 'and all of it is erased first');
+  assert.deepStrictEqual(native.calls.layoutSet, ['he']);
+});
+
+test('engine: a word real in both scripts does not suppress the next correction', () => {
+  // "to" is also "אם", so it says nothing about which language is being typed.
+  // Counting it as a correctly-typed English word put a 1 in the confidence
+  // window, which then blocked the next TEN words from being corrected.
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  typeWord(engine, 'to');  // אם — or English "to"; evidence for neither
+  typeWord(engine, 'kt');  // לא typed on the English layout
+  assert.notStrictEqual(native.calls.typed, '', 'the mistake after it must still be caught');
+  // ...and it does not drag the ambiguous word in either: nothing to the LEFT
+  // of "to" says the run was mistyped, and the caret may have started mid-word
+  // on screen ("pho|to"), so it is left exactly as typed.
+  assert.strictEqual(native.calls.typed, 'לא ');
+});
+
+test('engine: an ordinary correct word still suppresses the next correction', () => {
+  // The other half of the same rule: only AMBIGUOUS words went neutral. A word
+  // that is real in one script only is still evidence, and still guards
+  // against a false positive in the middle of a genuine burst.
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  typeWord(engine, 'hello');
+  typeWord(engine, 'kt');
+  assert.strictEqual(native.calls.typed, '', 'confidence from a solid word must still hold');
+});
+
+test('engine: an instant run stops at correctly-typed text in the same script', () => {
+  // The sweep must not run away with ordinary English on its way back to a
+  // Hebrew mistake: "hello" is solid, so the run starts after it — and the
+  // ambiguous "to" between them goes with the side that has actual evidence.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  const key = {
+    h: keymapK.H, e: keymapK.E, l: keymapK.L, o: keymapK.O, t: keymapK.T,
+    u: keymapK.U, b: keymapK.B, n: keymapK.N, v: keymapK.V, ',': keymapK.Comma,
+    ' ': keymapK.Space
+  };
+  for (const ch of 'hello to v,nubv') pressKey(engine, key[ch]);
+
+  assert.strictEqual(native.calls.typed, 'התמונה', 'only the trigger word');
+  assert.strictEqual(native.calls.backspaces, 'v,nubv'.length);
 });
 
 test('engine: a non-instant word still waits for a boundary', () => {

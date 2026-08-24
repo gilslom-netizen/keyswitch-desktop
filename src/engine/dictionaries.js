@@ -177,6 +177,43 @@ function hasIntentionalUpper(word, capsActive) {
   return !capsActive && /[A-Z]/.test(word);
 }
 
+// Read on the OTHER keyboard layout, does this token spell a real word? This
+// is exactly the test classify() uses to call a token 'wrong', factored out
+// because it answers a second question too — see isAmbiguous below.
+function flipsToRealWord(word, direction) {
+  if (direction === 'he2en') {
+    const en = swapLayout(word, 'he2en')
+      .replace(/^[^A-Za-z]+/, '')
+      .replace(/[^A-Za-z]+$/, '')
+      .toLowerCase();
+    return en.length >= 2 && COMMON_EN.has(en);
+  }
+  const he = swapLayout(word.toLowerCase(), 'en2he')
+    .replace(/^[^֐-׿]+/, '')
+    .replace(/[^֐-׿]+$/, '');
+  if (he.length < 2) return false;
+  if (COMMON_HE.has(he)) return true;
+  return he.length > 2 && HE_PREFIXES.indexOf(he[0]) >= 0 && COMMON_HE.has(he.slice(1));
+}
+
+// A word that is real in its OWN script and ALSO spells a real word of the
+// other one when read on the opposite layout: "to"/אם, "go"/עם, "do"/גם,
+// "who"/ים, אוסף/"tux". Nineteen English and fourteen Hebrew words qualify.
+//
+// classify() calls them 'correct', and must: correcting them would break every
+// ordinary "to". But 'correct' there means "leave this word alone" — it does
+// NOT mean "the user is typing this language", and reading it that way is what
+// let a whole wrong-layout sentence survive with one word converted out of its
+// middle. Typing מה אם התמונה on the English layout gives "nv to v,nubv";
+// the "to" in the middle read as solid English, so it both blocked the fix for
+// everything after it and anchored the run start after it. An ambiguous word
+// is evidence for NEITHER language — the engine has to decide from its
+// neighbours, which is what the callers of this do.
+function isAmbiguous(word, cls) {
+  if (!cls || cls.kind !== 'correct') return false;
+  return flipsToRealWord(word, cls.lang === 'en' ? 'en2he' : 'he2en');
+}
+
 // ---------------------------------------------------------------------------
 // CLASSIFICATION: Determines if a word is correctly typed in its current
 // language or if it looks like a keyboard layout mistake.
@@ -214,26 +251,14 @@ function classify(word, capsActive) {
     if (core.length > 2 && HE_PREFIXES.indexOf(core[0]) >= 0 && COMMON_HE.has(core.slice(1))) {
       return { kind: 'correct', lang: 'he' };
     }
-    const en = swapLayout(word, 'he2en')
-      .replace(/^[^A-Za-z]+/, '')
-      .replace(/[^A-Za-z]+$/, '')
-      .toLowerCase();
-    if (en.length >= 2 && COMMON_EN.has(en)) return { kind: 'wrong', lang: 'en', direction: 'he2en' };
+    if (flipsToRealWord(word, 'he2en')) return { kind: 'wrong', lang: 'en', direction: 'he2en' };
     return { kind: 'unknown' };
   }
 
   // Typed with latin/digit/punctuation keys.
   if (core.length >= 2 && COMMON_EN.has(core.toLowerCase())) return { kind: 'correct', lang: 'en' };
   if (hasIntentionalUpper(core, capsActive)) return { kind: 'unknown' };
-  const he = swapLayout(word.toLowerCase(), 'en2he')
-    .replace(/^[^֐-׿]+/, '')
-    .replace(/[^֐-׿]+$/, '');
-  if (he.length >= 2) {
-    if (COMMON_HE.has(he)) return { kind: 'wrong', lang: 'he', direction: 'en2he' };
-    if (he.length > 2 && HE_PREFIXES.indexOf(he[0]) >= 0 && COMMON_HE.has(he.slice(1))) {
-      return { kind: 'wrong', lang: 'he', direction: 'en2he' };
-    }
-  }
+  if (flipsToRealWord(word, 'en2he')) return { kind: 'wrong', lang: 'he', direction: 'en2he' };
   return { kind: 'unknown' };
 }
 
@@ -242,6 +267,8 @@ module.exports = {
   setPersonalWords,
   getPersonalWords: () => [...personalHE, ...personalEN],
   classify,
+  isAmbiguous,
+  flipsToRealWord,
   swapLayout,
   getPrimaryLang: () => primaryLang,
   HEB_RANGE,

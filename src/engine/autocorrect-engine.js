@@ -179,6 +179,54 @@ function computeRunStart(str, freshStart, wordEnd, direction) {
   return rs;
 }
 
+// The half of the run-start decision computeRunStart cannot make on geometry
+// alone. It only stops at words already written in the TARGET script, so a run
+// on its way back to a mistake will happily sweep up ordinary text that is
+// already correct in the script we are converting FROM — and flip it into
+// gibberish. (In the he2en direction that is every Hebrew word before the
+// mistake: computeRunStart looks for Latin letters there and finds none.)
+// evaluate() has been shielded from this by the confidence gate rather than by
+// the run start itself, which is not the same thing: the gate is per-window,
+// is cleared on every reset, and its ten-slot window forgets.
+//
+// So: within the block computeRunStart selected, walk the words RIGHT TO LEFT
+// and pull the left edge forward to just after the first solidly-correct word.
+//
+// Right-to-left, rather than the obvious forward scan, because of ambiguous
+// words (dictionaries.isAmbiguous): "to" is exactly as much "אם" as it is
+// "to", so it can neither stop the sweep nor justify one. It is carried along
+// when a word further left is itself mistyped — which is what makes the whole
+// of "nv to v,nubv" convert to "מה אם התמונה" — and dropped when nothing
+// beyond it says the run is mistyped at all, so a stray "to" in front of a
+// mistake is never flipped on the strength of the mistake alone.
+function refineRunStart(str, runStart, wordEnd, classifyWord) {
+  let cut = wordEnd;
+  let sawAmbiguous = false;
+  let confirmed = false;
+  let i = wordEnd;
+  while (i > runStart) {
+    while (i > runStart && isBoundaryChar(str[i - 1])) i--;
+    if (i <= runStart) break;
+    const e = i;
+    while (i > runStart && isWordChar(str[i - 1])) i--;
+    const cls = classifyWord(str.slice(i, e));
+    if (cls.kind === 'correct') {
+      if (!cls.ambiguous) return cut; // solid text in this script — the run starts after it
+      sawAmbiguous = true;            // ambiguous — evidence for neither side
+      continue;
+    }
+    cut = i;                          // mistyped or unrecognized — the run reaches back here
+    confirmed = true;
+  }
+  // Everything left of the trigger is ambiguous and nothing behind it says the
+  // run is mistyped: those words do not extend a run on their own.
+  if (sawAmbiguous && !confirmed) return cut;
+  // Otherwise nothing contradicted the geometric answer, so keep it — it also
+  // carries leading boundary marks such as an opening bracket, which the word
+  // scan above steps over and `cut` would drop.
+  return runStart;
+}
+
 class AutocorrectEngine extends EventEmitter {
   constructor({ native, settings }) {
     super();
@@ -866,13 +914,14 @@ class AutocorrectEngine extends EventEmitter {
       if (letters < 3) { this._decline('first-word-guard', word); return; }
     }
 
-    const decision = this._applyConfidenceGate(cls);
+    const decision = this._applyConfidenceGate(cls, word);
     if (!decision) {
       if (cls.kind === 'wrong') this._decline('confidence', word);
       return;
     }
 
     let runStart = computeRunStart(buf, 0, wordEnd, decision.direction);
+    runStart = refineRunStart(buf, runStart, wordStart, (w) => this._classifyForRun(w, capsOn));
     // Never drag a PREVIOUS correction's output back into the run. computeRunStart
     // stops at correctly-typed OPPOSITE-script words, but a prior fix's text is in
     // the SAME script we're now converting FROM (e.g. after "akuo"→"שלום" the user
@@ -976,17 +1025,51 @@ class AutocorrectEngine extends EventEmitter {
       if (this._isSuppressed(typed)) { this._decline('suppressed', typed); continue; }
       if (this.appStance && this.appStance() === 'quiet') { this._decline('app-quiet', typed); return false; }
 
-      const converted = convertFullText(typed, hit.direction);
-      if (!converted || converted === typed) continue;
+      // The trigger fires without a boundary, but it is still a correction of
+      // a RUN, not of one word — and it used to convert only itself. Typing
+      // מה אם התמונה on the English layout gives "nv to v,nubv": the trigger
+      // is the third word, so the screen was left reading "nv to התמונה", and
+      // the lastFix clamp below then sealed those two words out of every later
+      // run for good. A trigger is the strongest evidence the engine has that
+      // the run it sits in was typed on the wrong layout, so it converts the
+      // same span evaluate() would — same computeRunStart, same refinement,
+      // same two clamps.
+      const capsOn = this._effectiveCaps();
+      let runStart = computeRunStart(buf, 0, start, hit.direction);
+      runStart = refineRunStart(buf, runStart, start, (w) => this._classifyForRun(w, capsOn));
+      // Never reach back into text we already corrected (the same clamp the
+      // trigger's own left edge got above, now that the run can start before
+      // it), and never before the first observed boundary while cold.
+      if (this.lastFix) {
+        const fixedEnd = this.lastFix.runStart + this.lastFix.converted.length;
+        if (runStart < fixedEnd && fixedEnd <= start) {
+          runStart = fixedEnd;
+          while (runStart < start && /\s/.test(buf[runStart])) runStart++;
+        }
+      }
+      if (this._coldResume) {
+        const sp = buf.search(ANY_BOUNDARY_RE);
+        if (sp >= 0) {
+          let cf = sp + 1;
+          while (cf < start && /\s/.test(buf[cf])) cf++;
+          if (runStart < cf) runStart = cf;
+        }
+      }
+      if (runStart > start) runStart = start;
+      // The trigger ends the buffer (that is what made it fire), so the run is
+      // everything from here on and there is no trailing whitespace to carry.
+      const runCore = buf.slice(runStart);
+      const converted = convertFullText(runCore, hit.direction);
+      if (!converted || converted === runCore) continue;
       this._applyFix({
-        runStart: start,
-        runOriginal: typed,
-        runCore: typed,
+        runStart,
+        runOriginal: runCore,
+        runCore,
         runTrail: '',
         runConverted: converted,
         decision: { direction: hit.direction },
         word: typed,
-        capsOn: this._effectiveCaps()
+        capsOn
       });
       return true;
     }
@@ -1035,14 +1118,29 @@ class AutocorrectEngine extends EventEmitter {
     }
   }
 
+  // classify() plus the cross-layout ambiguity flag, which is the extra bit
+  // refineRunStart needs to decide whether a 'correct' word is real evidence
+  // about the script being typed or merely a word that exists in both.
+  _classifyForRun(word, capsOn) {
+    const cls = dict.classify(word, capsOn);
+    if (cls.kind === 'correct') cls.ambiguous = dict.isAmbiguous(word, cls);
+    return cls;
+  }
+
   // Confidence-window gate. Takes an already-computed classify() result
   // (never re-derives it) because the window itself is stateful — evaluate()
   // may need to try several candidate classifications (plain word, then a
   // punctuation-extended fallback) before settling on one, and only the FINAL
   // winner may ever touch this window; scoring an intermediate candidate
   // would corrupt the confidence history with a result that was discarded.
-  _applyConfidenceGate(cls) {
+  _applyConfidenceGate(cls, word) {
     if (cls.kind === 'unknown') return null;
+    // A word that is real in BOTH scripts proves nothing about which one the
+    // user is typing (see dictionaries.isAmbiguous). Scoring it as a correct
+    // word of the script it happens to be written in is what made a single
+    // "to" inside "nv to v,nubv" ("מה אם התמונה") suppress the correction for
+    // every word that followed it. Leave the window untouched instead.
+    if (cls.kind === 'correct' && dict.isAmbiguous(word, cls)) return null;
 
     let vst = this.confidence.get(this.windowId);
     if (!vst) { vst = { window: [], lang: null }; this.confidence.set(this.windowId, vst); }
@@ -1343,4 +1441,4 @@ class AutocorrectEngine extends EventEmitter {
   }
 }
 
-module.exports = { AutocorrectEngine, computeRunStart };
+module.exports = { AutocorrectEngine, computeRunStart, refineRunStart };
