@@ -194,15 +194,32 @@ function computeRunStart(str, freshStart, wordEnd, direction) {
 //
 // Right-to-left, rather than the obvious forward scan, because of ambiguous
 // words (dictionaries.isAmbiguous): "to" is exactly as much "אם" as it is
-// "to", so it can neither stop the sweep nor justify one. It is carried along
-// when a word further left is itself mistyped — which is what makes the whole
-// of "nv to v,nubv" convert to "מה אם התמונה" — and dropped when nothing
-// beyond it says the run is mistyped at all, so a stray "to" in front of a
-// mistake is never flipped on the strength of the mistake alone.
-function refineRunStart(str, runStart, wordEnd, classifyWord) {
+// "to", so it can neither stop the sweep nor justify one. An ambiguous word
+// with a mistyped word to its LEFT is vouched for by it and converts with the
+// run — that is what makes the whole of "nv to v,nubv" become "מה אם התמונה".
+//
+// An ambiguous word at the run's own left edge has no such voucher, and there
+// the reading genuinely is a coin flip that the word lists cannot call:
+//
+//   "to tpar ,akj kh"   is either "אם אפשר תשלח לי" or an English "to"
+//                       followed, implausibly, by a Hebrew sentence
+//   "גם יקךךם 'םרךג"    is either "Do hello world" or a Hebrew "גם" followed
+//                       by "hello world" typed without switching layouts
+//
+// Both runs have the identical shape, so `sweepLeadingAmbiguous` breaks the
+// tie with the one fact the engine does hold: which language this user mostly
+// types. A run converting TOWARD the primary language is most likely a whole
+// sentence in it, and the ambiguous word its opening word — Hebrew sentences
+// beginning אם / גם / עם are ordinary. A run converting AWAY from it is most
+// likely a word the user meant, followed by a foreign one they forgot to
+// switch for. Mixed 'primary' claims neither and stays out of it.
+//
+// Note what does NOT depend on this: an ambiguous word next to solidly correct
+// text ("hello to ,eugv") is settled by the hard stop below, which is the case
+// that protects genuinely mixed-language typing.
+function refineRunStart(str, runStart, wordEnd, classifyWord, sweepLeadingAmbiguous) {
   let cut = wordEnd;
-  let sawAmbiguous = false;
-  let confirmed = false;
+  let leadingAmbiguous = false;
   let i = wordEnd;
   while (i > runStart) {
     while (i > runStart && isBoundaryChar(str[i - 1])) i--;
@@ -212,15 +229,14 @@ function refineRunStart(str, runStart, wordEnd, classifyWord) {
     const cls = classifyWord(str.slice(i, e));
     if (cls.kind === 'correct') {
       if (!cls.ambiguous) return cut; // solid text in this script — the run starts after it
-      sawAmbiguous = true;            // ambiguous — evidence for neither side
+      leadingAmbiguous = true;        // ambiguous — evidence for neither side, so far
       continue;
     }
     cut = i;                          // mistyped or unrecognized — the run reaches back here
-    confirmed = true;
+    leadingAmbiguous = false;         // and it vouches for the ambiguous words after it
   }
-  // Everything left of the trigger is ambiguous and nothing behind it says the
-  // run is mistyped: those words do not extend a run on their own.
-  if (sawAmbiguous && !confirmed) return cut;
+  // Ambiguous words are still sitting at the left edge, unvouched for.
+  if (leadingAmbiguous && !sweepLeadingAmbiguous) return cut;
   // Otherwise nothing contradicted the geometric answer, so keep it — it also
   // carries leading boundary marks such as an opening bracket, which the word
   // scan above steps over and `cut` would drop.
@@ -921,7 +937,8 @@ class AutocorrectEngine extends EventEmitter {
     }
 
     let runStart = computeRunStart(buf, 0, wordEnd, decision.direction);
-    runStart = refineRunStart(buf, runStart, wordStart, (w) => this._classifyForRun(w, capsOn));
+    runStart = refineRunStart(buf, runStart, wordStart, (w) => this._classifyForRun(w, capsOn),
+      this._sweepLeadingAmbiguous(decision.direction));
     // Never drag a PREVIOUS correction's output back into the run. computeRunStart
     // stops at correctly-typed OPPOSITE-script words, but a prior fix's text is in
     // the SAME script we're now converting FROM (e.g. after "akuo"→"שלום" the user
@@ -1036,7 +1053,8 @@ class AutocorrectEngine extends EventEmitter {
       // same two clamps.
       const capsOn = this._effectiveCaps();
       let runStart = computeRunStart(buf, 0, start, hit.direction);
-      runStart = refineRunStart(buf, runStart, start, (w) => this._classifyForRun(w, capsOn));
+      runStart = refineRunStart(buf, runStart, start, (w) => this._classifyForRun(w, capsOn),
+        this._sweepLeadingAmbiguous(hit.direction));
       // Never reach back into text we already corrected (the same clamp the
       // trigger's own left edge got above, now that the run can start before
       // it), and never before the first observed boundary while cold.
@@ -1116,6 +1134,13 @@ class AutocorrectEngine extends EventEmitter {
         return;
       }
     }
+  }
+
+  // May a run converting in this direction claim an ambiguous word sitting at
+  // its own unobserved left edge? Only when it converts TOWARD the language
+  // this user mostly types — see refineRunStart for why that is the tiebreak.
+  _sweepLeadingAmbiguous(direction) {
+    return (direction === 'en2he' ? 'he' : 'en') === dict.getPrimaryLang();
   }
 
   // classify() plus the cross-layout ambiguity flag, which is the extra bit

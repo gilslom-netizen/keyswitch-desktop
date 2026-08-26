@@ -220,11 +220,38 @@ test('refineRunStart: an ambiguous word joins a run that is proven mistyped', ()
   assert.strictEqual(refineRunStart(s, computeRunStart(s, 0, 6, 'en2he'), 6, classifyForRun), 0);
 });
 
-test('refineRunStart: an ambiguous word alone does not extend a run', () => {
-  // Nothing here says the "to" was meant as אם, and the caret may have started
-  // mid-word on screen ("pho|to"), so it is left exactly as typed.
-  const s = 'to v,nubv';
-  assert.strictEqual(refineRunStart(s, computeRunStart(s, 0, 3, 'en2he'), 3, classifyForRun), 3);
+test('refineRunStart: an ambiguous word at the left edge follows the primary language', () => {
+  // "to v,nubv" and "גם יקךךם" have the identical shape — an ambiguous word at
+  // the run's own left edge, with nothing before it to say which language the
+  // user was in. The tiebreak is which way the run converts.
+  const en = 'to v,nubv';
+  const enStart = (sweep) => refineRunStart(en, computeRunStart(en, 0, 3, 'en2he'), 3, classifyForRun, sweep);
+  assert.strictEqual(enStart(true), 0, 'toward the primary language: "אם התמונה" opens a sentence');
+  assert.strictEqual(enStart(false), 3, 'away from it: the "to" was probably meant');
+
+  const he = 'גם יקךךם';
+  const heStart = (sweep) => refineRunStart(he, computeRunStart(he, 0, 3, 'he2en'), 3, classifyForRun, sweep);
+  assert.strictEqual(heStart(true), 0);
+  assert.strictEqual(heStart(false), 3, 'a Hebrew גם before a forgotten-layout English word survives');
+});
+
+test('refineRunStart: a mistyped word vouches for the ambiguous words after it', () => {
+  // Once something in the run is unambiguously mistyped, the ambiguous words
+  // it covers convert with it and the tiebreak never comes into play.
+  const s = 'nv to v,nubv';
+  for (const sweep of [true, false]) {
+    assert.strictEqual(refineRunStart(s, computeRunStart(s, 0, 6, 'en2he'), 6, classifyForRun, sweep), 0);
+  }
+});
+
+test('refineRunStart: solidly-correct text outranks the tiebreak', () => {
+  // The case that protects genuinely mixed-language typing: "hello" is real
+  // English and nothing else in the script, so the run starts after it — and
+  // the ambiguous "to" beside it goes with it, whichever way the run converts.
+  const s = 'hello to v,nubv';
+  for (const sweep of [true, false]) {
+    assert.strictEqual(refineRunStart(s, computeRunStart(s, 0, 9, 'en2he'), 9, classifyForRun, sweep), 9);
+  }
 });
 
 test('refineRunStart: a leading boundary mark is kept in the run', () => {
@@ -1468,10 +1495,9 @@ test('engine: a word real in both scripts does not suppress the next correction'
   typeWord(engine, 'to');  // אם — or English "to"; evidence for neither
   typeWord(engine, 'kt');  // לא typed on the English layout
   assert.notStrictEqual(native.calls.typed, '', 'the mistake after it must still be caught');
-  // ...and it does not drag the ambiguous word in either: nothing to the LEFT
-  // of "to" says the run was mistyped, and the caret may have started mid-word
-  // on screen ("pho|to"), so it is left exactly as typed.
-  assert.strictEqual(native.calls.typed, 'לא ');
+  // ...and with Hebrew primary the run converts toward it, so "אם לא" is read
+  // as the Hebrew opening it almost certainly was.
+  assert.strictEqual(native.calls.typed, 'אם לא ');
 });
 
 test('engine: an ordinary correct word still suppresses the next correction', () => {
@@ -1484,6 +1510,42 @@ test('engine: an ordinary correct word still suppresses the next correction', ()
   typeWord(engine, 'hello');
   typeWord(engine, 'kt');
   assert.strictEqual(native.calls.typed, '', 'confidence from a solid word must still hold');
+});
+
+test('engine: a two-letter opener held by the first-word guard is still swept in', () => {
+  // Reported: "אז עכשיו הגרסה על" typed on the English layout is
+  // "tz gfahu vdrxv gk", and the screen was left reading "tz עכשיו הגרסה על".
+  // "tz" (אז) is two letters at the very start of the run, so the first-word
+  // guard holds it — correctly, it cannot see the caret. One word later
+  // "gfahu" (עכשיו) fires as an instant trigger, and it has to bring the held
+  // opener with it rather than convert around it.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+  const key = {
+    t: keymapK.T, z: keymapK.Z, g: keymapK.G, f: keymapK.F, a: keymapK.A,
+    h: keymapK.H, u: keymapK.U, ' ': keymapK.Space
+  };
+  assert.ok(require('../src/engine/instant-words').lookupInstant('gfahu'),
+    'precondition: עכשיו is an instant word');
+  for (const ch of 'tz gfahu') pressKey(engine, key[ch]);
+
+  assert.strictEqual(native.calls.typed, 'אז עכשיו', 'the opener converts too');
+  assert.strictEqual(native.calls.backspaces, 'tz gfahu'.length);
+});
+
+test('engine: an intentional Hebrew word before a forgotten-layout English one survives', () => {
+  // The mirror of the case above, and the reason the leading-ambiguous rule
+  // follows the primary language rather than always sweeping: "גם" is real
+  // Hebrew that also spells "do". Here the user typed it on purpose and only
+  // forgot to switch back for "hello", so the run must start at the English
+  // word — converting toward English is converting AWAY from their primary.
+  const native = makeFakeNative({ layout: 'he' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  typeWord(engine, 'גם');
+  typeWord(engine, 'יקךךם'); // "hello" typed without switching back
+  assert.strictEqual(native.calls.typed, 'Hello ', 'only the English word is rewritten');
 });
 
 test('engine: an instant run stops at correctly-typed text in the same script', () => {
