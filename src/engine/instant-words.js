@@ -6,7 +6,8 @@
 // ",,gurrh" turns into "תתעוררי" on the last keystroke.
 //
 // Every entry cleared five rules the ordinary dictionary does not have to:
-// long enough (5+ letters), typed with letter keys only (so the trigger can
+// long enough (5+ letters, bar the hand-listed EXCEPTIONS in the
+// generator, which waive that rule and no other), typed with letter keys only (so the trigger can
 // never be tripped by ordinary punctuation), not a prefix of any other word in
 // its language (so it cannot fire mid-word), not a word or near-word of the
 // other language, and common rather than corpus tail. See the generator.
@@ -15,7 +16,7 @@
 // =============================================================================
 'use strict';
 
-const INSTANT_MIN_LEN = 5;
+const INSTANT_MIN_LEN = 4;
 const INSTANT_MAX_LEN = 14;
 
 // A NULL-PROTOTYPE object on purpose. Lookups here are fed raw slices of what
@@ -557,6 +558,7 @@ const INSTANT = Object.assign(Object.create(null), {
   "akunl": ["שלומך",0],
   "akunu": ["שלומו",0],
   "akunv": ["שלומה",0],
+  "akuo": ["שלום",0],
   "akuuv": ["שלווה",0],
   "amrhl": ["שצריך",0],
   "anaui": ["שמשון",0],

@@ -3,7 +3,7 @@
 // Emits src/engine/instant-words.js — the words that are converted the MOMENT
 // they are finished, without waiting for a space.
 //
-//   node tools/generate-instant.js [--report]
+//   node tools/generate-instant.js [--report] [--ext <extension-dir>]
 //
 // Normally a correction waits for a word boundary, because until the user
 // stops typing a word we cannot know it is finished. Firing early on the wrong
@@ -50,7 +50,13 @@
 //     English would have watched it turn into שמעון five letters in. Hebrew
 //     prefixed forms count too, since a prefix letter sits at the boundary
 //     where the trigger has to start.
-// =============================================================================
+//
+// EXCEPTIONS (see EXCEPTIONS below) may waive rule 1 — and ONLY rule 1. Length
+// is the one rule here that is a proxy rather than a test: it is cheap cover
+// for "short words collide and short words get typed through", and a word that
+// demonstrably does neither is being kept out by the proxy alone. Rules 2-6 are
+// the actual collision tests and every word, exception or not, must pass them.
+// ==============================================================================
 'use strict';
 
 const fs = require('fs');
@@ -75,6 +81,34 @@ const TRIGGER_PUNCT_RE = /[,./;']/g;
 // starts?" to mean anything.
 const RUN_WORD_MIN = 2;
 const RUN_PREFIX_MIN = 3;
+
+// Words admitted below MIN_LEN by hand. Each one still has to clear rules 2-6
+// like everything else — the only thing an entry buys is the length waiver, and
+// the generator refuses to emit an exception that fails any other rule.
+//
+// Each entry must say which hazard the length rule was standing in for, and why
+// it cannot reach this word.
+const EXCEPTIONS = {
+  // שלום is four letters, one under the bar. Both hazards that the bar exists
+  // to cover miss it:
+  //
+  //   Accidental collision — "akuo" is not an English word, is not within one
+  //   edit of one, and is not how one begins. (Rules 4 and 6 verify this; they
+  //   are not waived.)
+  //
+  //   Firing mid-word — impossible here for a structural reason, not a
+  //   statistical one: the word ends in a FINAL letter. No Hebrew word
+  //   continues past ם, so "akuo" cannot be a prefix of a longer word the way
+  //   the header's own example (שלום inside שלומי) suggests — שלומי is typed
+  //   "akunh", with the ordinary מ. There is nothing for the trigger to sit
+  //   inside of.
+  //
+  // And it is the word this feature is most for: the one people type into a
+  // chat box and send with Enter, where a correction that waits for a space
+  // never arrives.
+  he: ['שלום'],
+  en: [],
+};
 
 function withinOneEdit(a, b) {
   const la = a.length;
@@ -137,6 +171,14 @@ function unsafeRun(trigger, { exact, byLen, starts }) {
 
 function main() {
   const report = process.argv.includes('--report');
+  // The Chrome extension ships the same table (see the emitter at the end).
+  // Same convention as tools/generate-wordlists.js.
+  const extIdx = process.argv.indexOf('--ext');
+  const extDir = extIdx >= 0 ? process.argv[extIdx + 1] : null;
+  if (extIdx >= 0 && !extDir) {
+    console.error('usage: node tools/generate-instant.js [--report] [--ext <extension-dir>]');
+    process.exit(1);
+  }
 
   const heAll = dict.FULL_HE;
   const enAll = dict.FULL_EN;
@@ -167,6 +209,11 @@ function main() {
     const out = new Map(); // typed form -> intended word
     const seen = new Set();
     const isHe = lang === 'he';
+    // Exceptions are pushed through the same pipeline as everything else, so
+    // they are checked against every rule but the one they waive. Putting them
+    // FIRST also means an exception wins any ambiguous-trigger tie.
+    const exempt = new Set(EXCEPTIONS[lang] || []);
+    const failedExceptions = [];
     const shape = isHe ? /^[א-ת]+$/ : /^[a-z]+$/;
     const ownPrefixes = isHe ? hePrefixes : enPrefixes;
     const otherSet = isHe ? enSet : heSet;
@@ -177,9 +224,20 @@ function main() {
       const word = isHe ? raw : raw.toLowerCase();
       if (seen.has(word)) continue;
       seen.add(word);
-      const rej = (why) => { if (report) rejected.push([lang, word, why]); };
+      const rej = (why) => {
+        if (report) rejected.push([lang, word, why]);
+        // An exception rejected by anything other than the length rule is a
+        // mistake in EXCEPTIONS, not a quiet skip: it means the word was hand-
+        // picked on an assumption the collision rules disagree with. Collected
+        // here and thrown after the pass, so the list names every bad entry.
+        if (exempt.has(word) && why !== 'length') failedExceptions.push(`${word} (${why})`);
+      };
 
-      if (word.length < MIN_LEN || word.length > MAX_LEN) { rej('length'); continue; }
+      const waived = exempt.has(word);
+      // An exception waives the lower bound only. MAX_LEN is a buffer bound in
+      // the engine, not a safety proxy, so nothing may exceed it.
+      if (word.length > MAX_LEN) { rej('length'); continue; }
+      if (word.length < MIN_LEN && !waived) { rej('length'); continue; }
       if (!shape.test(word)) { rej('shape'); continue; }
       if (ownPrefixes.has(word)) { rej('prefix-of-another-word'); continue; }
 
@@ -227,11 +285,19 @@ function main() {
       if (out.has(typed)) { rej('ambiguous-trigger'); continue; }
       out.set(typed, { word, direction });
     }
+    if (failedExceptions.length) {
+      throw new Error(`EXCEPTIONS[${lang}] rejected by a rule they do not waive: ${failedExceptions.join(', ')}`);
+    }
+    for (const w of exempt) {
+      if (![...out.values()].some((v) => v.word === w)) {
+        throw new Error(`EXCEPTIONS[${lang}] contains "${w}", which never reached the picker — it is not in the common word lists.`);
+      }
+    }
     return out;
   }
 
-  const he = pick({ words: heCommon, lang: 'he' });
-  const en = pick({ words: enCommon, lang: 'en' });
+  const he = pick({ words: EXCEPTIONS.he.concat(heCommon), lang: 'he' });
+  const en = pick({ words: EXCEPTIONS.en.concat(enCommon), lang: 'en' });
 
   const rows = [];
   for (const [typed, v] of he) rows.push([typed, v.word, v.direction]);
@@ -253,7 +319,8 @@ function main() {
 // "${rows[0] ? rows[0][0] : ''}" turns into "${rows[0] ? rows[0][1] : ''}" on the last keystroke.
 //
 // Every entry cleared five rules the ordinary dictionary does not have to:
-// long enough (${MIN_LEN}+ letters), typed with letter keys only (so the trigger can
+// long enough (${MIN_LEN}+ letters, bar the hand-listed EXCEPTIONS in the
+// generator, which waive that rule and no other), typed with letter keys only (so the trigger can
 // never be tripped by ordinary punctuation), not a prefix of any other word in
 // its language (so it cannot fire mid-word), not a word or near-word of the
 // other language, and common rather than corpus tail. See the generator.
@@ -286,6 +353,48 @@ module.exports = { INSTANT, lookupInstant, INSTANT_MIN_LEN, INSTANT_MAX_LEN };
 
   fs.writeFileSync(path.join(__dirname, '..', 'src', 'engine', 'instant-words.js'), out, 'utf8');
   console.log(`instant words: ${rows.length} (HE ${he.size}, EN ${en.size}), trigger length ${minLen}-${maxLen}`);
+
+  // The extension gets the identical table, as a content-script global rather
+  // than a CommonJS module. Same list on both sides on purpose: a word that is
+  // safe to convert without a boundary is safe in either product, and a user
+  // running both should not see two different behaviours.
+  if (extDir) {
+    const extOut = `// instant_words.js - KeySwitch
+// =============================================================================
+// AUTO-GENERATED by the desktop repo's tools/generate-instant.js —
+// DO NOT EDIT BY HAND. The words converted the MOMENT they are finished, with
+// no space needed: typing "${rows[0] ? rows[0][0] : ''}" turns into "${rows[0] ? rows[0][1] : ''}" on the last
+// keystroke. Identical to the desktop app's src/engine/instant-words.js.
+//
+// Every entry cleared five rules the ordinary dictionary does not have to:
+// long enough (${MIN_LEN}+ letters, bar the generator's hand-listed exceptions,
+// which waive that rule and no other), typed with letter keys only, not a
+// prefix of any other word in its language, not a word or near-word of the
+// other language, and common rather than corpus tail.
+//
+// Loaded as a content script before autocorrect.js, which picks it up via the
+// KS_INSTANT_WORDS global.
+//
+// Value shape: [intended word, direction] where direction 0 = en2he, 1 = he2en.
+// =============================================================================
+'use strict';
+
+var KS_INSTANT_WORDS = {
+  MIN_LEN: ${minLen},
+  MAX_LEN: ${maxLen},
+  // A NULL-PROTOTYPE object on purpose. Lookups here are fed raw slices of what
+  // the user typed, so on a plain object the strings "constructor", "toString"
+  // and "__proto__" would every one of them return an inherited member and read
+  // as a match — a correction fired from Object.prototype.
+  WORDS: Object.assign(Object.create(null), {
+${body}
+  })
+};
+`;
+    const extFile = path.join(extDir, 'instant_words.js');
+    fs.writeFileSync(extFile, extOut, 'utf8');
+    console.log(`wrote ${extFile}`);
+  }
 
   if (report) {
     const by = {};

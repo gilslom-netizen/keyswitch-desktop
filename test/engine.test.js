@@ -456,8 +456,8 @@ test('engine: stale space event (processing lag) skips the correction instead of
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  // 'akuo' typed through the real keydown path with fresh timestamps
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  // 'cuer' typed through the real keydown path with fresh timestamps
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   // The space arrives 500ms late — the user may have typed more by now, so
   // injecting a correction could erase the wrong characters. Must skip.
   pressKey(engine, keymapK.Space, { lagMs: 500 });
@@ -465,7 +465,7 @@ test('engine: stale space event (processing lag) skips the correction instead of
 
   // A FRESH space right after corrects normally — the gate is per-event.
   pressKey(engine, keymapK.Space);
-  assert.ok(native.calls.typed.includes('שלום'), 'fresh space must still correct');
+  assert.ok(native.calls.typed.includes('בוקר'), 'fresh space must still correct');
 });
 
 test('engine: a wall-clock step does not permanently disable detection', () => {
@@ -486,7 +486,7 @@ test('engine: a wall-clock step does not permanently disable detection', () => {
   pressKey(engine, keymapK.Space);
   engine.resetRun();
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k, { lagMs: 5000 });
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k, { lagMs: 5000 });
   pressKey(engine, keymapK.Space, { lagMs: 5000 });
   assert.strictEqual(native.calls.typed, '', 'right after the step the gate correctly holds');
 
@@ -494,9 +494,9 @@ test('engine: a wall-clock step does not permanently disable detection', () => {
   // do that (processing events proves the loop is live), so the engine must
   // re-anchor its baseline and come back to life instead of staying dead.
   engine._lagSince = Date.now() - 2500;
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k, { lagMs: 5000 });
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k, { lagMs: 5000 });
   pressKey(engine, keymapK.Space, { lagMs: 5000 });
-  assert.ok(native.calls.typed.includes('שלום'),
+  assert.ok(native.calls.typed.includes('בוקר'),
     'detection must recover after the clocks are re-anchored');
 });
 
@@ -512,9 +512,9 @@ test('engine: a backward wall-clock step re-anchors immediately and detection st
   // Wall clock steps BACK 5s → skew shrinks below the baseline. That must be
   // adopted as the new baseline on the spot (negative lag means "impossibly
   // early", not "late"), so the very next word still corrects.
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k, { lagMs: -5000 });
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k, { lagMs: -5000 });
   pressKey(engine, keymapK.Space, { lagMs: -5000 });
-  assert.ok(native.calls.typed.includes('שלום'),
+  assert.ok(native.calls.typed.includes('בוקר'),
     'a backward clock step must not disturb detection at all');
 });
 
@@ -558,7 +558,7 @@ test('engine: third keyboard layout (not he/en) is left completely alone', () =>
   const native = makeFakeNative({ layout: 'other' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   assert.strictEqual(engine.buffer, '', 'keystrokes on a third layout must not be modeled');
   pressKey(engine, keymapK.Space);
   assert.strictEqual(native.calls.typed, '', 'no correction may fire on a third layout');
@@ -582,25 +582,25 @@ test('engine: keystroke racing ahead of the correction batch is repaired, not lo
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
-  pressKey(engine, keymapK.Space); // correction: erase 'akuo ' (5), type 'שלום '
-  assert.strictEqual(native.calls.typed, 'שלום ');
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // correction: erase 'cuer ' (5), type 'בוקר '
+  assert.strictEqual(native.calls.typed, 'בוקר ');
   native.calls.typed = '';
   native.calls.backspaces = 0;
 
   // The raced key: its hook event arrives BEFORE the batch echoes. On screen
-  // the batch erased its character and left the 'a' of 'akuo' behind.
+  // the batch erased its character and left the 'a' of 'cuer' behind.
   pressKey(engine, keymapK.D);
-  assert.strictEqual(engine.buffer, 'שלום ', 'raced key must not enter the model yet');
+  assert.strictEqual(engine.buffer, 'בוקר ', 'raced key must not enter the model yet');
 
   // Batch echoes complete (5 backspaces + 5 unicode downs) → repair fires:
-  // erase leftover 'a' + 'שלום ' (6 chars), retype 'שלום ' plus the raced key
+  // erase leftover 'a' + 'בוקר ' (6 chars), retype 'בוקר ' plus the raced key
   // mapped to the layout the user meant (D on the Hebrew layout = 'ג').
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
   assert.strictEqual(native.calls.backspaces, 6);
-  assert.strictEqual(native.calls.typed, 'שלום ג');
-  assert.strictEqual(engine.buffer, 'שלום ג');
+  assert.strictEqual(native.calls.typed, 'בוקר ג');
+  assert.strictEqual(engine.buffer, 'בוקר ג');
   assert.strictEqual(engine.lastFix.typedAfter, 'ג', 'raced key must count as typed-after for revert');
 
   // The repair is guarded exactly like the original batch — consume its
@@ -608,7 +608,7 @@ test('engine: keystroke racing ahead of the correction batch is repaired, not lo
   for (let i = 0; i < 6; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 6; i++) pressKey(engine, 0);
   assert.strictEqual(engine._injectGuard, null);
-  assert.strictEqual(engine.buffer, 'שלום ג');
+  assert.strictEqual(engine.buffer, 'בוקר ג');
 });
 
 test('engine: Hebrew word typed through punctuation keys is corrected in full', () => {
@@ -732,7 +732,7 @@ test('engine: an in-place resume mid-word never corrects the suffix, even for 3+
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
   pauseTyping(engine, { midWord: true });
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k); // 4 letters
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k); // 4 letters
   pressKey(engine, keymapK.Space);
   assert.strictEqual(native.calls.typed, '', 'the first word after a mid-word resume is held');
 });
@@ -767,15 +767,15 @@ test('engine: after an in-place resume the suspect first token is never swept in
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
   pauseTyping(engine, { midWord: true });
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space); // first (suspect) token — held
   assert.strictEqual(native.calls.typed, '', 'first token held');
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space); // a real, boundary-aligned word — corrects
-  assert.strictEqual(native.calls.typed, 'שלום ', 'only the boundary-aligned word converts');
+  assert.strictEqual(native.calls.typed, 'בוקר ', 'only the boundary-aligned word converts');
   assert.strictEqual(native.calls.backspaces, 5, 'the run never reaches back into the sealed token');
-  assert.strictEqual(engine.buffer, 'akuo שלום ', 'the suspect token is left exactly as typed');
+  assert.strictEqual(engine.buffer, 'cuer בוקר ', 'the suspect token is left exactly as typed');
 });
 
 test('engine: common Hebrew words needing BOTH punctuation-typed letters are corrected', () => {
@@ -806,18 +806,18 @@ test('engine: common Hebrew words needing BOTH punctuation-typed letters are cor
 });
 
 test('engine: a follow-up opposite-direction fix never re-flips the previous correction', () => {
-  // Corruption regression: user types "akuo" → corrected to "שלום" and the
+  // Corruption regression: user types "cuer" → corrected to "בוקר" and the
   // layout flips to Hebrew. They keep typing "hello", which now lands as
   // "יקךךם" on the Hebrew layout. That he2en mistake's run would start at 0
-  // and drag the good "שלום" back into the conversion, turning it into
-  // "Akuo". The run must be clamped to start after the prior fix's output.
+  // and drag the good "בוקר" back into the conversion, turning it into
+  // "Cuer". The run must be clamped to start after the prior fix's output.
   const keymapK = keymap.UiohookKey;
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
-  pressKey(engine, keymapK.Space); // → "שלום " on screen, layout now 'he'
-  assert.strictEqual(native.calls.typed, 'שלום ');
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // → "בוקר " on screen, layout now 'he'
+  assert.strictEqual(native.calls.typed, 'בוקר ');
   // consume the correction's echoes so the guard disarms cleanly
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
@@ -828,11 +828,11 @@ test('engine: a follow-up opposite-direction fix never re-flips the previous cor
   // this converts on its last letter rather than waiting for the space.
   for (const k of [keymapK.H, keymapK.E, keymapK.L, keymapK.L, keymapK.O]) pressKey(engine, k);
 
-  // Only the second word is re-flipped; "שלום" is untouched.
-  assert.ok(!native.calls.typed.includes('Akuo'), 'the prior fix must not be re-flipped');
+  // Only the second word is re-flipped; "בוקר" is untouched.
+  assert.ok(!native.calls.typed.includes('Cuer'), 'the prior fix must not be re-flipped');
   assert.strictEqual(native.calls.backspaces, 5, 'only "יקךךם" is erased, not the whole line');
   assert.strictEqual(native.calls.typed, 'Hello'); // single word → capitalized
-  assert.strictEqual(engine.buffer, 'שלום Hello');
+  assert.strictEqual(engine.buffer, 'בוקר Hello');
 });
 
 test('engine: the run clamp still protects a prior fix on the space-triggered path', () => {
@@ -843,8 +843,8 @@ test('engine: the run clamp still protects a prior fix on the space-triggered pa
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
   const instant = require('../src/engine/instant-words');
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
-  pressKey(engine, keymapK.Space); // → "שלום ", layout now 'he'
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // → "בוקר ", layout now 'he'
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
   native.calls.typed = '';
@@ -857,9 +857,9 @@ test('engine: the run clamp still protects a prior fix on the space-triggered pa
   assert.strictEqual(native.calls.typed, '', 'nothing fires before the boundary');
   pressKey(engine, keymapK.Space);
 
-  assert.ok(!native.calls.typed.includes('Akuo'), 'the prior fix must not be re-flipped');
+  assert.ok(!native.calls.typed.includes('Cuer'), 'the prior fix must not be re-flipped');
   assert.strictEqual(native.calls.backspaces, 4, 'only "אטק " is erased');
-  assert.strictEqual(engine.buffer, 'שלום The ');
+  assert.strictEqual(engine.buffer, 'בוקר The ');
 });
 
 test('engine: toggling autocorrect off clears the stale run', () => {
@@ -870,8 +870,8 @@ test('engine: toggling autocorrect off clears the stale run', () => {
   const settings = makeFakeSettings();
   const engine = new AutocorrectEngine({ native, settings });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
-  assert.strictEqual(engine.buffer, 'akuo');
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
+  assert.strictEqual(engine.buffer, 'cuer');
 
   settings.set('autocorrectEnabled', false);
   assert.strictEqual(engine.buffer, '', 'stale run must be dropped on toggle');
@@ -886,7 +886,7 @@ test('engine: unmodelable key racing the batch drops the run instead of guessing
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   native.calls.typed = '';
   native.calls.backspaces = 0;
@@ -919,7 +919,7 @@ test('engine: the first key after a correction is modeled in the NEW layout, not
   const native = makeFakeNative({ layout: 'en', deferLayout: true });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   assert.deepStrictEqual(native.calls.layoutSet, ['he'], 'the switch is requested');
   assert.strictEqual(native.getForegroundLayout(), 'en', 'but the OS still reports the old layout');
@@ -927,14 +927,14 @@ test('engine: the first key after a correction is modeled in the NEW layout, not
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
 
   pressKey(engine, keymapK.D);
-  assert.strictEqual(engine.buffer, 'שלום ג',
+  assert.strictEqual(engine.buffer, 'בוקר ג',
     'the key must be modeled on the Hebrew layout the app is already using');
 
   // Once the OS agrees, the expectation is retired and the OS is authoritative again.
   native.settleLayout();
   pressKey(engine, keymapK.S);
   assert.strictEqual(engine._pendingLayout, null, 'a confirmed switch stops being modeled');
-  assert.strictEqual(engine.buffer, 'שלום גד');
+  assert.strictEqual(engine.buffer, 'בוקר גד');
 });
 
 test('engine: a layout switch the app ignored stops being modeled once it expires', () => {
@@ -945,7 +945,7 @@ test('engine: a layout switch the app ignored stops being modeled once it expire
   const native = makeFakeNative({ layout: 'en', deferLayout: true });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
@@ -953,7 +953,7 @@ test('engine: a layout switch the app ignored stops being modeled once it expire
   engine._pendingLayout.until = Date.now() - 1; // the request never took effect
   pressKey(engine, keymapK.D);
   assert.strictEqual(engine._pendingLayout, null, 'the stale expectation is dropped');
-  assert.strictEqual(engine.buffer, 'שלום d', 'and the OS becomes authoritative again');
+  assert.strictEqual(engine.buffer, 'בוקר d', 'and the OS becomes authoritative again');
 });
 
 test('engine: keys racing a CapsLock-slip fix are retyped as Hebrew, not CAPITALS', () => {
@@ -966,8 +966,8 @@ test('engine: keys racing a CapsLock-slip fix are retyped as Hebrew, not CAPITAL
   const native = makeFakeNative({ layout: 'he', caps: true, deferCaps: true });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
-  pressKey(engine, keymapK.Space); // 'AKUO ' → 'שלום ', CapsLock turned off
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // 'CUER ' → 'בוקר ', CapsLock turned off
   assert.strictEqual(native.calls.capsToggles, 1);
   assert.deepStrictEqual(native.calls.layoutSet, [], 'layout was already Hebrew');
   native.calls.typed = '';
@@ -978,8 +978,8 @@ test('engine: keys racing a CapsLock-slip fix are retyped as Hebrew, not CAPITAL
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
 
-  assert.strictEqual(native.calls.typed, 'שלום ג', 'the raced key is Hebrew, not "D"');
-  assert.strictEqual(engine.buffer, 'שלום ג');
+  assert.strictEqual(native.calls.typed, 'בוקר ג', 'the raced key is Hebrew, not "D"');
+  assert.strictEqual(engine.buffer, 'בוקר ג');
 });
 
 test('engine: a word finished while a correction is landing still gets corrected', () => {
@@ -993,27 +993,27 @@ test('engine: a word finished while a correction is landing still gets corrected
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
-  pressKey(engine, keymapK.Space); // 'akuo ' → 'שלום ', layout now Hebrew
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
+  pressKey(engine, keymapK.Space); // 'cuer ' → 'בוקר ', layout now Hebrew
 
   // Without pausing, they type "this" + space — which lands on the Hebrew
   // layout as "איןד ". All five keys race the correction batch.
   for (const k of [keymapK.T, keymapK.H, keymapK.I, keymapK.S, keymapK.Space]) pressKey(engine, k);
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
-  assert.strictEqual(engine.buffer, 'שלום איןד ', 'the raced word is repaired onto the screen');
+  assert.strictEqual(engine.buffer, 'בוקר איןד ', 'the raced word is repaired onto the screen');
 
   native.calls.typed = '';
   native.calls.backspaces = 0;
-  // All five of the batch's backspaces landed on the raced keys, so 'akuo '
-  // survived intact: the repair erases 'akuo שלום ' (10) and retypes
-  // 'שלום איןד ' (10). Consume its echoes to settle the screen.
+  // All five of the batch's backspaces landed on the raced keys, so 'cuer '
+  // survived intact: the repair erases 'cuer בוקר ' (10) and retypes
+  // 'בוקר איןד ' (10). Consume its echoes to settle the screen.
   for (let i = 0; i < 10; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 10; i++) pressKey(engine, 0);
 
   assert.strictEqual(native.calls.typed, 'This ', 'the word typed during the fix is corrected too');
   assert.strictEqual(native.calls.backspaces, 5, 'only "איןד " is erased — never the prior fix');
-  assert.strictEqual(engine.buffer, 'שלום This ');
+  assert.strictEqual(engine.buffer, 'בוקר This ');
 });
 
 test('engine: a HALF-typed word racing a correction is never converted', () => {
@@ -1024,19 +1024,19 @@ test('engine: a HALF-typed word racing a correction is never converted', () => {
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   for (const k of [keymapK.T, keymapK.H, keymapK.I, keymapK.S]) pressKey(engine, k); // no space
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
 
   native.calls.typed = '';
-  // Repair: erase 'akuo' + 'שלום ' (9), retype 'שלום ' + 'איןד' (9).
+  // Repair: erase 'cuer' + 'בוקר ' (9), retype 'בוקר ' + 'איןד' (9).
   for (let i = 0; i < 9; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 9; i++) pressKey(engine, 0);
   assert.strictEqual(engine._injectGuard, null, 'the repair settled cleanly');
   assert.strictEqual(native.calls.typed, '', 'an unfinished word must not be converted');
-  assert.strictEqual(engine.buffer, 'שלום איןד');
+  assert.strictEqual(engine.buffer, 'בוקר איןד');
 });
 
 test('engine: a window that ignores layout switches stops being modeled optimistically', () => {
@@ -1048,7 +1048,7 @@ test('engine: a window that ignores layout switches stops being modeled optimist
   const native = makeFakeNative({ layout: 'en', deferLayout: true });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
@@ -1060,7 +1060,7 @@ test('engine: a window that ignores layout switches stops being modeled optimist
   // A later correction in the same window must not raise a new expectation.
   engine.resetRun();
   engine.cooldownUntil = 0;
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   assert.strictEqual(engine._pendingLayout, null, 'no second bet on a window that ignores us');
 });
@@ -1079,10 +1079,10 @@ test('engine: ? ! " ( ) [ ] close a word and trigger the correction', () => {
   for (const [mark, keycode, shiftKey] of cases) {
     const native = makeFakeNative({ layout: 'en' });
     const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
-    for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+    for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
     pressKey(engine, keycode, { shiftKey });
     assert.strictEqual(native.calls.backspaces, 5, `${mark}: the mark is erased with the word`);
-    assert.ok(native.calls.typed.startsWith('שלום'), `${mark}: converted to שלום`);
+    assert.ok(native.calls.typed.startsWith('בוקר'), `${mark}: converted to בוקר`);
     assert.strictEqual(native.calls.typed.length, 5, `${mark}: the mark comes back with it`);
     assert.deepStrictEqual(native.calls.layoutSet, ['he'], `${mark}: layout switched`);
   }
@@ -1093,10 +1093,10 @@ test('engine: ? ! " pass through a correction unchanged', () => {
   for (const [mark, keycode] of [['?', keymapK.Slash], ['!', keymapK['1']], ['"', keymapK.Quote]]) {
     const native = makeFakeNative({ layout: 'en' });
     const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
-    for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+    for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
     pressKey(engine, keycode, { shiftKey: true });
-    assert.strictEqual(native.calls.typed, 'שלום' + mark);
-    assert.strictEqual(engine.buffer, 'שלום' + mark);
+    assert.strictEqual(native.calls.typed, 'בוקר' + mark);
+    assert.strictEqual(engine.buffer, 'בוקר' + mark);
   }
 });
 
@@ -1117,9 +1117,9 @@ test('engine: brackets are MIRRORED by a correction, as the Hebrew layout does',
   for (const [keycode, shiftKey, typedMark] of cases) {
     const native = makeFakeNative({ layout: 'en' });
     const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
-    for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+    for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
     pressKey(engine, keycode, { shiftKey });
-    assert.strictEqual(native.calls.typed, 'שלום' + mirror[typedMark],
+    assert.strictEqual(native.calls.typed, 'בוקר' + mirror[typedMark],
       `"${typedMark}" must come back as "${mirror[typedMark]}"`);
   }
 });
@@ -1129,10 +1129,10 @@ test('engine: a LEADING bracket is mirrored too, not left behind', () => {
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
   pressKey(engine, keymapK['9'], { shiftKey: true }); // "("
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   assert.strictEqual(native.calls.backspaces, 6, 'the bracket is part of the run');
-  assert.strictEqual(native.calls.typed, ')שלום ');
+  assert.strictEqual(native.calls.typed, ')בוקר ');
 });
 
 test('engine: , . ; / still are NOT boundaries — they are letters on the other layout', () => {
@@ -1154,7 +1154,7 @@ test('engine: a second word before a boundary mark converts without touching the
   const keymapK = keymap.UiohookKey;
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k);
   pressKey(engine, keymapK.Space);
   for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
@@ -1438,7 +1438,74 @@ test('instant-words: the list is large enough to be worth having', () => {
   const inst = require('../src/engine/instant-words');
   assert.ok(Object.keys(inst.INSTANT).length >= 2000,
     `only ${Object.keys(inst.INSTANT).length} instant words`);
-  assert.ok(inst.INSTANT_MIN_LEN >= 5, 'triggers must be relatively long');
+  // The generator's MIN_LEN is 5; the table's floor is lower only because of
+  // the hand-listed EXCEPTIONS, and each of those is spelled out below.
+  assert.ok(inst.INSTANT_MIN_LEN >= 4, 'triggers must be relatively long');
+});
+
+// The exceptions waive the length rule and nothing else, so the guarantee to
+// hold onto is that each one still passes every collision rule — otherwise a
+// hand-added entry could quietly reintroduce the hazard the length rule covers.
+const LENGTH_EXCEPTIONS = ['akuo']; // שלום
+
+test('instant-words: only the listed exceptions are shorter than the generator bar', () => {
+  const inst = require('../src/engine/instant-words');
+  const short = Object.keys(inst.INSTANT).filter((t) => t.length < 5);
+  assert.deepStrictEqual(short.sort(), LENGTH_EXCEPTIONS.slice().sort());
+});
+
+test('instant-words: a length exception still clears every collision rule', () => {
+  const inst = require('../src/engine/instant-words');
+  const fullEN = new Set(dict.FULL_EN);
+  const fullHE = new Set(dict.FULL_HE);
+  for (const trigger of LENGTH_EXCEPTIONS) {
+    const [word] = inst.INSTANT[trigger];
+    const he = /[א-ת]/.test(word);
+    const other = he ? dict.FULL_EN : dict.FULL_HE;
+    const own = he ? dict.FULL_HE : dict.FULL_EN;
+
+    assert.ok(!(he ? fullEN : fullHE).has(trigger.toLowerCase()),
+      `"${trigger}" is a word of the other language`);
+    // Rule 3: nothing in its own language continues past this word, so the
+    // trigger can never fire inside a longer one. For שלום this holds because
+    // ם is a final letter.
+    assert.deepStrictEqual(own.filter((w) => w !== word && w.startsWith(word)), [],
+      `"${word}" is a prefix of a longer word of its own language`);
+    // Rule 6: nor is the trigger how a word of the other language begins.
+    assert.deepStrictEqual(other.filter((w) => w !== trigger && w.startsWith(trigger)), [],
+      `"${trigger}" starts a word of the other language`);
+    assert.strictEqual(convertFullText(trigger, he ? 'en2he' : 'he2en').toLowerCase(), word.toLowerCase());
+  }
+});
+
+test('engine: שלום converts on its last letter, with no space', () => {
+  // The length exception, end to end: the word people type into a chat box and
+  // send with Enter, where a correction that waits for a space never lands.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k);
+
+  assert.strictEqual(native.calls.backspaces, 4, 'only the four typed letters are erased');
+  assert.strictEqual(native.calls.typed, 'שלום', 'converted before any boundary arrived');
+  assert.deepStrictEqual(native.calls.layoutSet, ['he']);
+  assert.strictEqual(engine.buffer, 'שלום');
+});
+
+test('engine: שלומי is not cut short by the שלום trigger', () => {
+  // The hazard the length rule normally covers. It cannot reach שלום, because
+  // שלומי is typed "akunh" — with the ordinary מ, not the final ם — so the
+  // trigger is not a prefix of it and never fires mid-word.
+  const keymapK = keymap.UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.N, keymapK.H]) pressKey(engine, k);
+  assert.strictEqual(engine.buffer, 'akunh', 'nothing fired part-way through the longer word');
+
+  pressKey(engine, keymapK.Space);
+  assert.strictEqual(native.calls.typed, 'שלומי ', 'and the whole word converts on the boundary');
 });
 
 test('engine: an instant word converts on its last letter, with no space', () => {
@@ -1570,10 +1637,10 @@ test('engine: a non-instant word still waits for a boundary', () => {
   const keymapK = keymap.UiohookKey;
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
-  for (const k of [keymapK.A, keymapK.K, keymapK.U, keymapK.O]) pressKey(engine, k); // שלום, 4 letters
+  for (const k of [keymapK.C, keymapK.U, keymapK.E, keymapK.R]) pressKey(engine, k); // בוקר, 4 letters
   assert.strictEqual(native.calls.typed, '', 'too short to be instant');
   pressKey(engine, keymapK.Space);
-  assert.strictEqual(native.calls.typed, 'שלום ');
+  assert.strictEqual(native.calls.typed, 'בוקר ');
 });
 
 test('engine: an instant trigger only fires at an observed word boundary', () => {
@@ -1752,22 +1819,22 @@ test('engine: typing an instant word straight through a correction still convert
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
 
-  for (const k of [K.A, K.K, K.U, K.O]) pressKey(engine, k);
-  pressKey(engine, K.Space); // "akuo " -> "שלום ", layout now 'he'
+  for (const k of [K.C, K.U, K.E, K.R]) pressKey(engine, k);
+  pressKey(engine, K.Space); // "cuer " -> "בוקר ", layout now 'he'
   // Without pausing they type "hello" on the now-Hebrew layout: 5 raced keys.
   for (const k of [K.H, K.E, K.L, K.L, K.O]) pressKey(engine, k);
   for (let i = 0; i < 5; i++) pressKey(engine, K.Backspace);
   for (let i = 0; i < 5; i++) pressKey(engine, 0);
-  assert.strictEqual(engine.buffer, 'שלום יקךךם', 'raced word repaired onto the screen');
+  assert.strictEqual(engine.buffer, 'בוקר יקךךם', 'raced word repaired onto the screen');
 
   native.calls.typed = '';
   native.calls.backspaces = 0;
-  // Repair echoes: erase 'akuo שלום ' (10), retype 'שלום יקךךם' (10).
+  // Repair echoes: erase 'cuer בוקר ' (10), retype 'בוקר יקךךם' (10).
   for (let i = 0; i < 10; i++) pressKey(engine, K.Backspace);
   for (let i = 0; i < 10; i++) pressKey(engine, 0);
 
   assert.strictEqual(native.calls.typed, 'Hello', 'the instant word converts once the screen settles');
-  assert.strictEqual(engine.buffer, 'שלום Hello');
+  assert.strictEqual(engine.buffer, 'בוקר Hello');
 });
 
 test('instant-words: no trigger is how a word of the OTHER language begins', () => {

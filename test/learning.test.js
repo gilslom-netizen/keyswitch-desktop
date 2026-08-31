@@ -357,14 +357,14 @@ test('engine: erasing into a correction reports it as undone', () => {
   const undone = [];
   engine.on('fix-undone', (e) => undone.push(e));
 
-  for (const k of [K.A, K.K, K.U, K.O]) press(engine, k);
-  press(engine, K.Space); // → "שלום "
+  for (const k of [K.C, K.U, K.E, K.R]) press(engine, k);
+  press(engine, K.Space); // → "בוקר "
   for (let i = 0; i < 5; i++) press(engine, K.Backspace); // echoes
   for (let i = 0; i < 5; i++) press(engine, 0);
   press(engine, K.Backspace); // the user's own, erasing into the fix
 
   assert.strictEqual(undone.length, 1);
-  assert.strictEqual(undone[0].converted, 'שלום ');
+  assert.strictEqual(undone[0].converted, 'בוקר ');
 });
 
 test('engine: the per-app quiet stance holds a correction back', () => {
@@ -372,10 +372,10 @@ test('engine: the per-app quiet stance holds a correction back', () => {
   const native = makeFakeNative({ layout: 'en' });
   const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
   engine.appStance = () => 'quiet';
-  for (const k of [K.A, K.K, K.U, K.O]) press(engine, k);
+  for (const k of [K.C, K.U, K.E, K.R]) press(engine, k);
   press(engine, K.Space);
   assert.strictEqual(native.calls.typed, '', 'no correction in an app the user silenced');
-  assert.strictEqual(engine._declines.get('akuo').reason, 'app-quiet');
+  assert.strictEqual(engine._declines.get('cuer').reason, 'app-quiet');
 });
 
 // ---------------------------------------------------------------------------
