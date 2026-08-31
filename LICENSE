@@ -1,16 +1,25 @@
-MIT License
+KeySwitch Desktop License
+(MIT, with a non-commercial restriction)
 
 Copyright (c) 2026 KeySwitch
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+in the Software without restriction FOR NON-COMMERCIAL PURPOSES, including
+without limitation the rights to use, copy, modify, merge, publish, distribute
+and sublicense copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. COMMERCIAL USE REQUIRES PERMISSION. Selling the Software, charging for it
+   or for access to it, bundling it with a paid product or service, offering
+   it as a paid or ad-supported service, or otherwise using it or any
+   derivative work of it as part of a commercial offering, requires the prior
+   written permission of the copyright holder. Using the Software as a tool
+   inside a business — installing it on work computers and typing with it —
+   is NOT commercial use under this license and needs no permission.
+
+2. The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

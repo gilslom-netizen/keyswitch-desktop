@@ -4,7 +4,7 @@
   "version": "1.7.0",
   "description": "KeySwitch — תיקון אוטומטי של טעויות שפת מקלדת עברית/אנגלית בכל תוכנה: Word, Excel, דפדפן, דוקס וכל היתר",
   "author": "KeySwitch",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
