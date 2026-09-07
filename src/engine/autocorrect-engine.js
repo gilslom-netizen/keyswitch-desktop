@@ -689,7 +689,14 @@ class AutocorrectEngine extends EventEmitter {
         else {
           // Erasing into text we just "corrected" is the user rejecting it
           // without touching the toast — the strongest implicit false-positive
-          // signal there is, and it used to be discarded silently.
+          // signal there is, and it used to be discarded silently AND left the
+          // cooldown/suppression state untouched, so retyping the same word by
+          // hand did nothing to stop the next mistaken "fix": the engine kept
+          // re-firing on it every time, forcing the user to redo this same
+          // manual undo over and over. Registering the rejection here — same
+          // bookkeeping revertLastFix() uses — gives it the same 30s cooldown
+          // and per-word suppression the toast/Escape path already gets.
+          this._registerRejection(this.lastFix.triggerWord || this.lastFix.original);
           this.emit('fix-undone', {
             original: this.lastFix.original,
             converted: this.lastFix.converted,

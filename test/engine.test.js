@@ -538,6 +538,38 @@ test('engine: real Backspace right after a correction is processed once echoes a
   assert.strictEqual(engine.buffer, 'שלום', 'a real backspace after the echoes must be processed');
 });
 
+test('engine: manually erasing a correction (no Escape/toast) suppresses it like an explicit revert', () => {
+  // Regression test: a user who backspaces a bad "fix" and retypes it by hand,
+  // rather than pressing Escape or clicking the toast, used to get no cooldown
+  // at all — fix-undone fired but nothing suppressed the word, so the engine
+  // "corrected" it again the very next time, forcing the same manual undo over
+  // and over (see the fix-undone handler in _handleKeydown).
+  const keymapK = require('../src/engine/keymap').UiohookKey;
+  const native = makeFakeNative({ layout: 'en' });
+  const engine = new AutocorrectEngine({ native, settings: makeFakeSettings() });
+
+  typeWord(engine, 'akuo'); // buffer 'שלום ', native typed 'שלום '
+  // Consume the batch's own echoes (5 backspaces + 5 unicode chars), exactly
+  // as production does — see the echo test above.
+  for (let i = 0; i < 5; i++) pressKey(engine, keymapK.Backspace);
+  for (let i = 0; i < 5; i++) pressKey(engine, 0);
+  assert.strictEqual(engine._injectGuard, null);
+
+  // The user's own first Backspace erases into the corrected text — an
+  // implicit "undo" without touching the toast.
+  const fixUndone = [];
+  engine.on('fix-undone', (e) => fixUndone.push(e));
+  pressKey(engine, keymapK.Backspace);
+  assert.strictEqual(fixUndone.length, 1, 'fix-undone must fire on the implicit undo');
+
+  // Retyping the same word must now be suppressed, same as an explicit revert.
+  native.calls.typed = '';
+  engine.cooldownUntil = 0; // isolate the per-word suppression from the blanket 30s cooldown
+  engine.resetRun();
+  typeWord(engine, 'akuo');
+  assert.strictEqual(native.calls.typed, '', 'a manually-undone correction must not immediately re-fire');
+});
+
 test('engine: blocked injection (elevated window) records nothing and eats no keys', () => {
   const native = makeFakeNative({ layout: 'en' });
   native.replaceText = () => false; // UIPI: SendInput injected nothing
