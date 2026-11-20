@@ -701,7 +701,8 @@ class AutocorrectEngine extends EventEmitter {
             original: this.lastFix.original,
             converted: this.lastFix.converted,
             triggerWord: this.lastFix.triggerWord,
-            targetLang: this.lastFix.targetLang
+            targetLang: this.lastFix.targetLang,
+            direction: this.lastFix.direction
           });
           this._endFixTracking();
         }
@@ -1364,7 +1365,8 @@ class AutocorrectEngine extends EventEmitter {
       capsFixed,
       layoutSwitched,
       prevLayout,
-      targetLang
+      targetLang,
+      direction: decision.direction
     };
 
     const wordCount = runConverted.trim() ? runConverted.trim().split(/\s+/).length : 0;
@@ -1412,7 +1414,8 @@ class AutocorrectEngine extends EventEmitter {
     this.buffer = this.buffer.slice(0, fix.runStart) + fix.original + fix.typedAfter;
     this._registerRejection(fix.triggerWord || fix.original);
     this.lastFix = null;
-    this.emit('reverted');
+    // The learning layer journals the direction of every rejection.
+    this.emit('reverted', { direction: fix.direction });
     return true;
   }
 

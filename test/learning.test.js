@@ -365,6 +365,7 @@ test('engine: erasing into a correction reports it as undone', () => {
 
   assert.strictEqual(undone.length, 1);
   assert.strictEqual(undone[0].converted, 'בוקר ');
+  assert.strictEqual(undone[0].direction, 'en2he', 'the journal needs the direction of a rejection');
 });
 
 test('engine: the per-app quiet stance holds a correction back', () => {
@@ -524,4 +525,61 @@ test('learning: the engine-to-journal path works end to end', () => {
   assert.strictEqual(rows.length, 1);
   assert.strictEqual(rows[0].word, 'סלבג');
   assert.strictEqual(rows[0].reason, 'dictionary-gap');
+});
+
+// ---------------------------------------------------------------------------
+// Regressions found in a real 1.6.2 journal (2026-11-20)
+// ---------------------------------------------------------------------------
+test('learning: a known word erased half-typed is not a dictionary gap', () => {
+  // "hfu" is the start of "hfuk" (יכול). The fragment classifies as nothing,
+  // but the dictionary knows the word — it must not be written to disk.
+  const store = new LearningStore({ dir: tmpDir(), secure: makeFakeSecure(), settings: makeFakeSettings(), native: makeFakeNative() });
+  store._onMissed({
+    typed: 'hfu', intended: 'יכול', direction: 'en2he',
+    reason: 'pre-empted', runHasSensitiveChars: false, windowId: 'w'
+  });
+  const row = store.journal.entries()[0];
+  assert.strictEqual(row.word, undefined);
+  assert.strictEqual(row.reason, 'pre-empted');
+});
+
+test('learning: a word retyped in the WRONG layout is not learned', () => {
+  // Erased "סיסמה", retyped it as "xhxnv" — the "intended" side is gibberish.
+  const store = new LearningStore({ dir: tmpDir(), secure: makeFakeSecure(), settings: makeFakeSettings(), native: makeFakeNative() });
+  store._onMissed({
+    typed: 'סיסמה', intended: 'xhxnv', direction: 'he2en',
+    reason: 'pre-empted', runHasSensitiveChars: false, windowId: 'w'
+  });
+  assert.strictEqual(store.journal.entries()[0].word, undefined);
+});
+
+test('learning: a word the dictionary already knows is never suggested', () => {
+  // Rows like these were journaled by 1.6.2; accepting one did nothing.
+  const store = new LearningStore({ dir: tmpDir(), secure: makeFakeSecure(), settings: makeFakeSettings(), native: makeFakeNative() });
+  for (let i = 0; i < 3; i++) store.journal.append({ kind: 'miss', reason: 'dictionary-gap', dir: 'en2he', len: 4, word: 'יכול' });
+  assert.deepStrictEqual(store.pendingSuggestions(), []);
+});
+
+test('journal: expired rows are removed from the FILE when it is loaded', () => {
+  const dir = tmpDir();
+  const secure = makeFakeSecure();
+  const enc = (r) => secure.encryptString(JSON.stringify(r)).toString('base64');
+  const file = path.join(dir, 'learning.jsonl');
+  const old = { v: 1, t: Date.now() - 100 * 24 * 60 * 60 * 1000, kind: 'miss', word: 'ישן' };
+  const fresh = { v: 1, t: Date.now(), kind: 'fix' };
+  fs.writeFileSync(file, enc(old) + '\n' + enc(fresh) + '\n');
+  assert.strictEqual(new Journal({ dir, secure }).entries().length, 1);
+  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  assert.strictEqual(lines.length, 1, 'the expired row must be gone from disk');
+});
+
+test('journal: a line that fails to decrypt blocks the rewrite', () => {
+  // A passing DPAPI fault must not turn into deleting the whole journal.
+  const dir = tmpDir();
+  const secure = makeFakeSecure();
+  const file = path.join(dir, 'learning.jsonl');
+  const old = { v: 1, t: Date.now() - 100 * 24 * 60 * 60 * 1000, kind: 'miss' };
+  fs.writeFileSync(file, secure.encryptString(JSON.stringify(old)).toString('base64') + '\nnot-a-row\n');
+  new Journal({ dir, secure }).entries();
+  assert.strictEqual(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).length, 2);
 });

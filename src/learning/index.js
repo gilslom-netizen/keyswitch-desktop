@@ -36,6 +36,9 @@ class LearningStore extends EventEmitter {
     this.journal = new Journal({ dir, secure });
     this.personal = new PersonalDict({ dir, secure });
     this.profiles = new AppProfiles({ settings });
+    // Load the journal now so rows past their 90 days are dropped from disk at
+    // launch, not only hidden from reads (see Journal.entries()).
+    try { this.journal.entries(); } catch (e) {}
     this._onMissed = this._onMissed.bind(this);
     this._onCorrected = this._onCorrected.bind(this);
     this._onReverted = this._onReverted.bind(this);
@@ -74,10 +77,23 @@ class LearningStore extends EventEmitter {
 
   // Why did we miss this? See the header — the answer decides whether a word
   // is written down at all.
-  triage({ typed, direction, reason }) {
+  triage({ typed, intended, direction, reason }) {
     const cls = dict.classify(typed, false);
     const knewIt = cls.kind === 'wrong' && cls.direction === direction;
     if (knewIt) return { gap: false, reason: reason || 'unknown-gate' };
+    // The dictionary already knows the word the user meant. The usual cause
+    // is a word erased half-typed ("hfu" for יכול): the fragment classifies
+    // as nothing, but the word is no gap. Judging by the fragment alone filed
+    // everyday words like יכול/עכשיו/with as "missing" and wrote them to disk.
+    if (intended && dict.classify(intended, false).kind === 'correct') {
+      return { gap: false, reason: reason || 'unknown-gate' };
+    }
+    // A reverse slip: the user erased a real word and retyped it in the WRONG
+    // layout (סיסמה → "xhxnv"). The "intended" side is then gibberish, not a
+    // word to learn. A real word erased, or a Latin "word" with no vowel at
+    // all, marks it.
+    if (typed && dict.classify(typed, false).kind === 'correct') return { gap: false, reason: 'reverse-slip' };
+    if (direction === 'he2en' && intended && !/[aeiouy]/i.test(intended)) return { gap: false, reason: 'reverse-slip' };
     return { gap: true, reason: 'dictionary-gap' };
   }
 
@@ -133,6 +149,11 @@ class LearningStore extends EventEmitter {
       if (row.kind !== 'miss' || !row.word) continue;
       if (declined.has(row.word)) continue;
       if (this.personal.entries.has(row.word)) continue;
+      // A word the shipped dictionary already knows can't be taught —
+      // acceptSuggestion() would answer 'already-known' and change nothing,
+      // and the card would keep offering it forever. Rows journaled before
+      // triage() learned to spot these are filtered here too.
+      if (dict.classify(row.word, false).kind === 'correct') continue;
       const c = counts.get(row.word) || { word: row.word, count: 0, last: 0 };
       c.count += 1;
       c.last = Math.max(c.last, row.t);

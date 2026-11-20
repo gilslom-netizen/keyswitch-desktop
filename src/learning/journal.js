@@ -74,6 +74,12 @@ class Journal {
   entries() {
     if (this._cache) return this._cache;
     this._cache = this._read();
+    // _read() hides expired and excess rows, but they stayed in the file: the
+    // only rewrite was compact(), reached only past maxEntries, so a 90-day
+    // promise held on screen while months-old words sat on disk. Rewrite now.
+    // Not when a line failed to decrypt — that can be a passing DPAPI fault,
+    // and rewriting from what we could read would destroy the rest.
+    if (this._dropped && !this._unreadable) this.compact();
     return this._cache;
   }
 
@@ -87,18 +93,22 @@ class Journal {
     }
     const cutoff = Date.now() - this.ttlMs;
     const out = [];
+    this._dropped = 0;
+    this._unreadable = 0;
     for (const line of raw.split('\n')) {
       if (!line) continue;
       let row;
       try {
         row = JSON.parse(this.secure.decryptString(Buffer.from(line, 'base64')));
       } catch (e) {
+        this._unreadable++;
         continue; // a line we can't read (different machine/account) is skipped
       }
-      if (!row || row.v !== SCHEMA) continue;
-      if (row.t < cutoff) continue;
+      if (!row || row.v !== SCHEMA) { this._unreadable++; continue; }
+      if (row.t < cutoff) { this._dropped++; continue; }
       out.push(row);
     }
+    if (out.length > this.maxEntries) this._dropped += out.length - this.maxEntries;
     return out.slice(-this.maxEntries);
   }
 
