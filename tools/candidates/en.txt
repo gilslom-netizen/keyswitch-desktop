@@ -233,3 +233,6 @@ adjacent ancillary auxiliary composite concurrent congruent contiguous
 cumulative discrete equivalent explicit implicit inherent intrinsic
 nominal ordinal parallel perpendicular reciprocal residual sequential
 subsequent successive symmetrical tangential uniform
+
+# --- modern vocabulary and inflected forms, round 2 -----------------------
+chatgpt linux

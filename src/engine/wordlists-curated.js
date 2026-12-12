@@ -42,18 +42,19 @@ const CURATED_HE = `
 ליגה אצטדיון ריצות אופנועים פילאטיס מוזיקאי אלבומים קליפ סדרות במאית תסריטאי משוררת עיתונות כתבות כותרות מרחבים תחומים סקטור מגזרים קהילות
 ציבורים ארגונים מוסדות עמותה עמותות מדורים סניפים נציגות התמחות מומחיות הכשרות השתלמות סדנה סדנאות כנסים תערוכה תערוכות טקסים חגיגות מסורות
 מנהג מנהגים תרבויות ניבים ארכיאולוגיה ארכיון ארכיונים ניווט מסלולים מרחקים אוורור ניקוז תשתיות שיפוץ שיפוצים גינון השקיה גיזום שתילה קציר
-זריעה חממה חממות משתלה שאול שמואל יהושע שמשון אביתר אבנר אוריאל איתמר אליהו אלישע אפרים בועז בנימין הראל הלל חגי
-יאיר יהונתן ינון יניב ירון כפיר לביא מאור נחמן נמרוד נתנאל סהר סער עידו צחי שגיא שמעון גרשון זבולון נפתלי
-ניקולאי סרגיי מרדכי זלמן פנחס נחשון עמיחי ידידיה אליאב אלירן אביחי בנאל גילי חנוך טוביה יהוידע עוזי פיני צדוק שמאי
-אביבה אביטל אודליה איילה איילת אילנה אריאלה גאיה גליה דניאלה דפנה הדר הילה זהבה חגית חני טליה ירדן כרמית לביאה
-ליאורה לילך לירון לימור מיטל מיקה נגה ניצן נרקיס סיגל סמדר ספיר עינב עלמה ענבל עפרי פנינה צופיה רננה שולמית
-שלומית בתיה ציפורה רחלי שושנה איילות בילהה גיטל הודיה זהר יוכבד כרמלה לירז סיוון עטרה פזית רותי מזרחי ביטון פרידמן
-רוזנברג גולדברג וייס גרינברג אלמוג ברנע יערי כרמי מרום עמיר אשכנזי אוחיון סויסה עמר טולדנו חיפה נתניה חולון הרצליה אשקלון
-נהריה טבריה דימונה יבנה רמלה בנימינה כרמיאל עפולה חדרה עכו אבישי אבידן אביעד אבירם אליאור אלישיב אמנון הרצל זכריה יהב
-יגאל ידין יהוד ישעיהו ליעד נהוראי עברי עדיאל עומרי עמנואל ענר פארס קליל רביד שוהם אושרי יהלי לוטם מיתר עופר
-צוף שחף יערה שקמה אושרית אמירה הילי ורדה חופית יהל ילנה לוטן נאוה ענבר פלורה תהל נריה מעיין אלבז אלקבץ
-אמסלם בוזגלו חמו הלוי ועקנין חיון טוויל יעקבי כהנא לוגסי מויאל נחום עטיה שטרית אוחנה אזולאי דדון הרוש זריהן כרמון
-נגר פנחסי מטולה קצרין חצור יקנעם רכסים גדרה פרדס קיסריה עתלית עספיא ירכא
+זריעה חממה חממות משתלה מובייל שורטים פלייר פליירים סיגמא התעלם התעלמה תשתיק השתיק רציפה שקופה חתוכה חתוך יקיים מכריחה השורט
+בתכלס ותנצל עמים יהדות מסכת מסכתות פרופילים מכפלה מכפלות עצת צריח שאול שמואל יהושע שמשון אביתר אבנר אוריאל איתמר אליהו
+אלישע אפרים בועז בנימין הראל הלל חגי יאיר יהונתן ינון יניב ירון כפיר לביא מאור נחמן נמרוד נתנאל סהר סער
+עידו צחי שגיא שמעון גרשון זבולון נפתלי ניקולאי סרגיי מרדכי זלמן פנחס נחשון עמיחי ידידיה אליאב אלירן אביחי בנאל גילי
+חנוך טוביה יהוידע עוזי פיני צדוק שמאי אביבה אביטל אודליה איילה איילת אילנה אריאלה גאיה גליה דניאלה דפנה הדר הילה
+זהבה חגית חני טליה ירדן כרמית לביאה ליאורה לילך לירון לימור מיטל מיקה נגה ניצן נרקיס סיגל סמדר ספיר עינב
+עלמה ענבל עפרי פנינה צופיה רננה שולמית שלומית בתיה ציפורה רחלי שושנה איילות בילהה גיטל הודיה זהר יוכבד כרמלה לירז
+סיוון עטרה פזית רותי מזרחי ביטון פרידמן רוזנברג גולדברג וייס גרינברג אלמוג ברנע יערי כרמי מרום עמיר אשכנזי אוחיון סויסה
+עמר טולדנו חיפה נתניה חולון הרצליה אשקלון נהריה טבריה דימונה יבנה רמלה בנימינה כרמיאל עפולה חדרה עכו אבישי אבידן אביעד
+אבירם אליאור אלישיב אמנון הרצל זכריה יהב יגאל ידין יהוד ישעיהו ליעד נהוראי עברי עדיאל עומרי עמנואל ענר פארס קליל
+רביד שוהם אושרי יהלי לוטם מיתר עופר צוף שחף יערה שקמה אושרית אמירה הילי ורדה חופית יהל ילנה לוטן נאוה
+ענבר פלורה תהל נריה מעיין אלבז אלקבץ אמסלם בוזגלו חמו הלוי ועקנין חיון טוויל יעקבי כהנא לוגסי מויאל נחום עטיה
+שטרית אוחנה אזולאי דדון הרוש זריהן כרמון נגר פנחסי מטולה קצרין חצור יקנעם רכסים גדרה פרדס קיסריה עתלית עספיא ירכא
 `.trim().split(/\s+/);
 
 const CURATED_EN = `
@@ -88,18 +89,18 @@ attribute authorise circulate cultivate designate diminish emphasise endeavour f
 axiom ballast binnacle bobbin bracket bulwark caliper cartridge chassis clapper crucible diaphragm escutcheon ferrule filament flywheel gimbal grommet gyroscope impeller
 manifold mandrel nozzle pinion plunger ratchet rivet rotor shackle sprocket stanchion strut swivel tappet trunnion winch abacus binomial calculus coefficient
 denominator derivative factorial hypotenuse integral logarithm numerator parabola permutation polygon quotient tangent theorem trigonometry variance adjacent ancillary composite concurrent congruent
-contiguous cumulative discrete explicit implicit inherent intrinsic nominal ordinal perpendicular reciprocal residual sequential subsequent successive symmetrical tangential bertram clement clarissa
-rosalind vivienne winifred hernandez gonzalez nguyen flores gutierrez ortiz ramos chavez castillo jimenez kensington whitfield abernathy bucharest zagreb helsinki oslo
-reykjavik ackerman aldridge ashford atkinson babcock bancroft barclay bellamy blackwood blanchard bradshaw brockman burnett calloway chesterton compton copeland crompton dunbar
-eastwood ellsworth fairbanks fairfax faulkner finnegan flanagan forsythe galloway hancock hargrove harrington hawthorne hendricks holloway houghton huntington ingram kirkland langford
-leighton livingston mansfield mcallister mckinley middleton milburn oakley pemberton pendleton pennington quimby radcliffe redmond ridgeway rockwell rutherford sanderson somerset stratford
-sutherland tremaine underwood vanderbilt wadsworth warrington westbrook wetherby wheatley whitaker whitmore wilkinson woodward worthington yarborough adeline anastasia annabel arabella augustine
-aurelia bartholomew clementine cornelius cressida delphine dorothea eloise emmeline ernestine esmeralda eustace evangeline fenella geraldine gwendolyn hortensia ignatius imogen isadora
-juliana lavinia lucinda magdalene marcella maximilian melisande montague octavia percival philippa primrose seraphina tabitha thaddeus theodora valentina verity wilhelmina zachariah
-barnabas casimir demetrius evander adelaide auckland bergen bilbao bratislava bremen brisbane calgary canberra cardiff catania cordoba dortmund dresden dubrovnik dundee
-eindhoven gdansk genoa gothenburg granada graz hanover innsbruck kingston leipzig lille limerick ljubljana lucerne maastricht malmo mannheim monterrey montpellier nantes
-newcastle nottingham nuremberg odense ottawa perugia pisa plymouth porto potsdam quebec ravenna regensburg rotterdam salzburg santander sarajevo seville siena southampton
-stuttgart tallinn tampere thessaloniki toulouse trieste uppsala utrecht valencia valletta verona vilnius winnipeg wroclaw yokohama zaragoza
+contiguous cumulative discrete explicit implicit inherent intrinsic nominal ordinal perpendicular reciprocal residual sequential subsequent successive symmetrical tangential chatgpt linux bertram
+clement clarissa rosalind vivienne winifred hernandez gonzalez nguyen flores gutierrez ortiz ramos chavez castillo jimenez kensington whitfield abernathy bucharest zagreb
+helsinki oslo reykjavik ackerman aldridge ashford atkinson babcock bancroft barclay bellamy blackwood blanchard bradshaw brockman burnett calloway chesterton compton copeland
+crompton dunbar eastwood ellsworth fairbanks fairfax faulkner finnegan flanagan forsythe galloway hancock hargrove harrington hawthorne hendricks holloway houghton huntington ingram
+kirkland langford leighton livingston mansfield mcallister mckinley middleton milburn oakley pemberton pendleton pennington quimby radcliffe redmond ridgeway rockwell rutherford sanderson
+somerset stratford sutherland tremaine underwood vanderbilt wadsworth warrington westbrook wetherby wheatley whitaker whitmore wilkinson woodward worthington yarborough adeline anastasia annabel
+arabella augustine aurelia bartholomew clementine cornelius cressida delphine dorothea eloise emmeline ernestine esmeralda eustace evangeline fenella geraldine gwendolyn hortensia ignatius
+imogen isadora juliana lavinia lucinda magdalene marcella maximilian melisande montague octavia percival philippa primrose seraphina tabitha thaddeus theodora valentina verity
+wilhelmina zachariah barnabas casimir demetrius evander adelaide auckland bergen bilbao bratislava bremen brisbane calgary canberra cardiff catania cordoba dortmund dresden
+dubrovnik dundee eindhoven gdansk genoa gothenburg granada graz hanover innsbruck kingston leipzig lille limerick ljubljana lucerne maastricht malmo mannheim monterrey
+montpellier nantes newcastle nottingham nuremberg odense ottawa perugia pisa plymouth porto potsdam quebec ravenna regensburg rotterdam salzburg santander sarajevo seville
+siena southampton stuttgart tallinn tampere thessaloniki toulouse trieste uppsala utrecht valencia valletta verona vilnius winnipeg wroclaw yokohama zaragoza
 `.trim().split(/\s+/);
 
 module.exports = { CURATED_HE, CURATED_EN };

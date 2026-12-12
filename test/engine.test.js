@@ -1226,6 +1226,46 @@ test('wordlists-curated: every word is pure letters of its own language', () => 
   for (const w of c.CURATED_EN) assert.ok(/^[a-z]{3,}$/.test(w), `bad English entry "${w}"`);
 });
 
+test('wordlists-curated: words that only appear in candidate comments never ship', () => {
+  // The tool split candidate files on '\n' only; on a CRLF checkout the '#'
+  // comment was never stripped and heading words ("adjectives", "surnames")
+  // were shipped as English words.
+  const fs = require('fs');
+  const path = require('path');
+  const c = require('../src/engine/wordlists-curated');
+  const shipped = new Set(c.CURATED_HE.concat(c.CURATED_EN));
+  const dir = path.join(__dirname, '..', 'tools', 'candidates');
+  const files = ['he.txt', 'en.txt', 'he-names.txt', 'en-names.txt']
+    .map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8').split(/\r?\n/)]);
+  // A word listed for real in ANY candidate file may also appear in a comment.
+  const real = new Set(files.flatMap(([, lines]) => lines.map((l) => l.replace(/#.*$/, '')))
+    .join(' ').split(/\s+/));
+  for (const [f, lines] of files) {
+    for (const l of lines) {
+      const m = l.match(/#(.*)$/);
+      if (!m) continue;
+      for (const w of m[1].toLowerCase().split(/[^a-zא-ת]+/)) {
+        if (w && !real.has(w)) assert.ok(!shipped.has(w), `comment word "${w}" from ${f} shipped`);
+      }
+    }
+  }
+});
+
+test('wordlists-curated: round-2 vocabulary converts when typed on the wrong layout', () => {
+  // A sample of the round-2 additions, bare and with a prefix letter.
+  for (const he of ['במובייל', 'השורט', 'בתכלס', 'התעלם', 'רציפה', 'שקופה', 'וחתוכה',
+    'לפרופילים', 'מכפלה', 'ותנצל']) {
+    const typed = dict.swapLayout(he, 'he2en');
+    const cls = dict.classify(typed, false);
+    assert.strictEqual(cls.kind, 'wrong', `${he} typed as "${typed}" was not detected`);
+    assert.strictEqual(convertFullText(typed, 'en2he'), he);
+  }
+  for (const en of ['chatgpt', 'linux']) {
+    const typed = dict.swapLayout(en, 'en2he');
+    assert.strictEqual(dict.classify(typed, false).direction, 'he2en', `${en} typed as "${typed}" was not detected`);
+  }
+});
+
 test('wordlists-curated: no curated word duplicates a shipped one', () => {
   const c = require('../src/engine/wordlists-curated');
   const extra = require('../src/engine/wordlists-extra');

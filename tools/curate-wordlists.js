@@ -146,7 +146,10 @@ function readCandidates(file) {
     process.exit(1);
   }
   return raw
-    .split('\n')
+    // \r?\n, not '\n': on a Windows checkout (core.autocrlf) every line ends
+    // in \r, '.' does not match it, so /#.*$/ never reached the end of the
+    // line and comment words ("adjectives", "surnames") shipped as words.
+    .split(/\r?\n/)
     .map((l) => l.replace(/#.*$/, ''))
     .join(' ')
     .split(/\s+/)
