@@ -55,6 +55,7 @@ const { convertFullText } = require('./engine/shared_logic');
 const { AutocorrectEngine } = require('./engine/autocorrect-engine');
 const { LearningStore } = require('./learning');
 const { startHealthServer } = require('./health-server');
+const { armUpdateWatchdog } = require('./update-watchdog');
 
 const START_HIDDEN = process.argv.includes('--hidden');
 
@@ -75,7 +76,13 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => showSettingsWindow());
+  // A --hidden second launch is a background start (login item, or the update
+  // watchdog checking we're alive — see update-watchdog.js), not the user
+  // asking for the window: stay in the tray.
+  app.on('second-instance', (e, argv) => {
+    if (Array.isArray(argv) && argv.includes('--hidden')) return;
+    showSettingsWindow();
+  });
   app.whenReady().then(init);
 }
 
@@ -147,9 +154,19 @@ function init() {
       // Only treat it as a post-update relaunch if the marker is fresh; a stale
       // one (left by a crash between writing it and installing) must not suppress
       // the window forever. Either way, consume it.
-      const ts = Number(fs.readFileSync(marker, 'utf8')) || 0;
+      const raw = fs.readFileSync(marker, 'utf8');
+      let info = {};
+      try { info = JSON.parse(raw); } catch (e) { info = { t: Number(raw) || 0 }; }
+      const ts = Number(info.t) || 0;
       if (Date.now() - ts < 5 * 60 * 1000) relaunchedFromUpdate = true;
       fs.unlinkSync(marker);
+      // Record whether the install actually landed — the one fact that was
+      // missing when an update once left the app dead with no trace.
+      if (info.to) {
+        updateLog(app.getVersion() === info.to
+          ? `relaunched after update ${info.from} -> ${info.to}`
+          : `update ${info.from} -> ${info.to} did NOT install; still on ${app.getVersion()}`);
+      }
     }
   } catch (e) {}
 
@@ -431,12 +448,31 @@ function updateMarkerPath() {
   return path.join(app.getPath('userData'), '.ks-updating');
 }
 
+// Plain-text update log in userData (update.log), capped at ~256 KB. Only
+// updater events go here — never anything typed.
+function updateLog(msg) {
+  try {
+    const file = path.join(app.getPath('userData'), 'update.log');
+    try { if (fs.statSync(file).size > 256 * 1024) fs.renameSync(file, file + '.1'); } catch (e) {}
+    fs.appendFileSync(file, `${new Date().toISOString()} ${msg}\n`);
+  } catch (e) {}
+}
+
+let pendingUpdateVersion = null;
+
 function setupAutoUpdate() {
   if (!app.isPackaged) return;
   try {
     ({ autoUpdater } = require('electron-updater'));
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
+    const fmt = (a) => a.map((x) => (x && x.message) || String(x)).join(' ');
+    autoUpdater.logger = {
+      info: (...a) => updateLog('info ' + fmt(a)),
+      warn: (...a) => updateLog('warn ' + fmt(a)),
+      error: (...a) => updateLog('error ' + fmt(a)),
+      debug: () => {}
+    };
 
     autoUpdater.on('update-available', (info) => {
       console.log('[KeySwitch] update available:', info && info.version);
@@ -452,6 +488,7 @@ function setupAutoUpdate() {
     });
     autoUpdater.on('update-downloaded', (info) => {
       updateReady = true;
+      pendingUpdateVersion = (info && info.version) || null;
       manualUpdateCheck = false;
       refreshTrayMenu();
       showToast({ type: 'info', text: `גרסה ${info.version} תותקן אוטומטית — או עכשיו מהתפריט` });
@@ -500,8 +537,14 @@ function performUpdateInstall(silent) {
   try {
     // Leave a marker so the relaunched instance starts straight into the tray
     // (hidden) rather than opening a window after a background update.
-    fs.writeFileSync(updateMarkerPath(), String(Date.now()));
+    fs.writeFileSync(updateMarkerPath(), JSON.stringify({
+      t: Date.now(), from: app.getVersion(), to: pendingUpdateVersion
+    }));
   } catch (e) {}
+  updateLog(`installing ${app.getVersion()} -> ${pendingUpdateVersion} (${silent ? 'silent, idle' : 'manual'})`);
+  // Safety net: if the installer fails or never relaunches us, bring the app
+  // back instead of leaving the user with no corrections until next reboot.
+  armUpdateWatchdog({ exePath: process.execPath, spawn: require('child_process').spawn, log: updateLog });
   try {
     autoUpdater.quitAndInstall(silent, true); // isSilent, isForceRunAfter
   } catch (e) {
